@@ -56,7 +56,7 @@ fun InboxScreen(repo: JakeRepository) {
             }
             Text(data?.unreadCount?.let { "$it unread" } ?: "Combined unread count unavailable")
             data?.accounts.orEmpty().forEach { a ->
-                Text((a.account ?: if(a.source=="gmail") "Gmail" else "Tuku Mail") + " · " + (a.unreadCount?.let { "$it unread" } ?: a.status.replace('_',' ')), style=MaterialTheme.typography.bodySmall)
+                Text((a.account ?: if(a.source=="gmail") "Gmail" else "Tuku Mail") + " · " + (a.unreadCount?.let { "$it unread" } ?: a.status.replace('_',' ')) + (a.transport?.let { " · "+if(it=="hostinger") "Hostinger" else "IMAP" } ?: ""), style=MaterialTheme.typography.bodySmall)
             }
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Show subjects on home screen", modifier=Modifier.weight(1f))

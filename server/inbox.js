@@ -4,8 +4,8 @@ const clean=(v,n)=>String(v??'').replace(/[\x00-\x1f\x7f]/g,' ').trim().slice(0,
 const source=(name,status,account=null)=>({source:name,account,status,unreadCount:null});
 const unavailable=(name)=>({accounts:[source(name,'unavailable')],messages:[]});
 const disconnected=(name)=>({accounts:[source(name,'not_configured')],messages:[]});
-async function json(fetcher,url,options={}){
-  const res=await fetcher(url,{...options,signal:AbortSignal.timeout(12000),redirect:'error'});
+async function json(fetcher,url,options={},timeout=12000){
+  const res=await fetcher(url,{...options,signal:AbortSignal.timeout(timeout),redirect:'error'});
   if(!res.ok)throw Error('provider request failed');
   return res.json();
 }
@@ -36,7 +36,7 @@ async function tuku(env,fetcher){
   if(!env.JAKE_TUKUMAIL_INBOX_URL||!env.JAKE_TUKUMAIL_INBOX_SERVICE_TOKEN)return disconnected('tuku');
   const endpoint=new URL(env.JAKE_TUKUMAIL_INBOX_URL);
   if(endpoint.protocol!=='https:'||endpoint.username||endpoint.password||endpoint.pathname!=='/v1/inbox')throw Error('invalid endpoint');
-  const body=await json(fetcher,endpoint.toString(),{headers:{authorization:'Bearer '+env.JAKE_TUKUMAIL_INBOX_SERVICE_TOKEN,'x-tuku-owner-id':env.JAKE_INBOX_OWNER_ID}});
+  const body=await json(fetcher,endpoint.toString(),{headers:{authorization:'Bearer '+env.JAKE_TUKUMAIL_INBOX_SERVICE_TOKEN,'x-tuku-owner-id':env.JAKE_INBOX_OWNER_ID}},22000);
   if(!Array.isArray(body.accounts))throw Error('invalid inbox contract');
   if(!body.accounts.length)return disconnected('tuku');
   const accounts=[],messages=[];
@@ -44,7 +44,7 @@ async function tuku(env,fetcher){
     const account=clean(a.account,320).toLowerCase();
     if(!account.endsWith('@tukutuku.org'))throw Error('invalid account');
     const connected=a.status==='connected';
-    accounts.push({source:'tuku',account,status:connected?'connected':'unavailable',unreadCount:connected&&Number.isSafeInteger(a.unreadCount)?a.unreadCount:null});
+    accounts.push({source:'tuku',account,status:connected?'connected':a.status==='not_authorized'?'not_authorized':'unavailable',transport:connected&&['hostinger','imap'].includes(a.transport)?a.transport:null,unreadCount:connected&&Number.isSafeInteger(a.unreadCount)&&a.unreadCount>=0?a.unreadCount:null});
     if(connected)for(const m of (Array.isArray(a.messages)?a.messages:[]).slice(0,15)){
       const normalized=normalizeMessage(m,'tuku',account);if(normalized)messages.push(normalized);
     }
