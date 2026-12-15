@@ -17,3 +17,7 @@ Do not remove this Android source until Momentum has verified parity for the rem
 - no new standalone JakeOS Android features;
 - bug/security fixes are allowed only when required for safe migration;
 - shared API contracts must remain backward compatible.
+
+## QA build and release gate
+
+Run `bash android/scripts/qa-build.sh` from the repository root on a development host. See [Sprint 4A release gate](docs/SPRINT_4A_RELEASE_GATE.md). The script produces a debug-signed QA APK only after unit tests, lint and assembly succeed.

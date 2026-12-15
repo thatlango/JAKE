@@ -13,6 +13,8 @@ import org.tukutuku.jakeos.MainActivity
 import org.tukutuku.jakeos.R
 import org.tukutuku.jakeos.data.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -57,6 +59,7 @@ object JakeWidget {
     }
     fun clear(context: Context) {
         WorkManager.getInstance(context).cancelUniqueWork(IMMEDIATE)
+        WorkManager.getInstance(context).cancelUniqueWork(PERIODIC)
         render(context, null, null, "Sign in to JakeOS")
     }
     fun hidePreviews(context: Context) {
@@ -142,17 +145,19 @@ object JakeWidget {
 }
 
 class JakeWidgetWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    companion object { private val workerLock = Mutex() }
     private suspend fun <T> safe(block: suspend () -> T): T? = try { block() }
         catch (e: CancellationException) { throw e } catch (e: Exception) { null }
 
-    override suspend fun doWork(): Result {
+    override suspend fun doWork(): Result = workerLock.withLock {
         val context = applicationContext
-        val repo = safe { JakeRepository(context) } ?: return Result.failure()
-        if (!repo.session.isSignedIn()) {
-            JakeWidget.render(context, null, null, "Sign in to JakeOS")
-            return Result.success()
-        }
-        val account = repo.session.email
+        val repo = safe { JakeRepository(context) } ?: return@withLock Result.failure()
+        val generation = synchronized(SessionStore::class.java) {
+            if (!repo.session.isSignedIn()) {
+                JakeWidget.render(context, null, null, "Sign in to JakeOS")
+                null
+            } else repo.session.generation
+        } ?: return@withLock Result.success()
         val brief = safe { repo.brief() }
         val day = brief?.day ?: if(brief==null) safe { repo.widgetDay() } else null
         val home = brief?.home ?: if(brief==null) safe { repo.widgetHome() } else null
@@ -164,12 +169,12 @@ class JakeWidgetWorker(context: Context, params: WorkerParameters) : CoroutineWo
             else -> "Updated " + DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.of("Africa/Kampala")).format(Instant.now())
         }
         synchronized(SessionStore::class.java) {
-            if (repo.session.isSignedIn() && repo.session.email == account && account != null) {
+            if (repo.session.isSignedIn() && repo.session.generation == generation) {
                 JakeWidget.render(context, day, home, status, inbox, repo.session.showInboxPreviews, brief)
-            } else {
+            } else if (!repo.session.isSignedIn()) {
                 JakeWidget.render(context, null, null, "Sign in to JakeOS")
             }
         }
-        return Result.success()
+        Result.success()
     }
 }
