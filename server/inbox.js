@@ -1,4 +1,5 @@
 'use strict';
+const {emailInsights,ownerAllowed}=require('./personal-intelligence');
 const clean=(v,n)=>String(v??'').replace(/[\x00-\x1f\x7f]/g,' ').trim().slice(0,n);
 const source=(name,status,account=null)=>({source:name,account,status,unreadCount:null});
 const unavailable=(name)=>({accounts:[source(name,'unavailable')],messages:[]});
@@ -51,10 +52,10 @@ async function tuku(env,fetcher){
   return {accounts,messages};
 }
 async function inboxSnapshot(user,{env=process.env,fetcher=fetch}={}){
-  if(!env.JAKE_INBOX_OWNER_ID||user?.provider!=='tuku'||user.coreUserId!==env.JAKE_INBOX_OWNER_ID)return null;
+  if(!ownerAllowed(user,env))return null;
   const results=await Promise.all([gmail(env,fetcher).catch(()=>unavailable('gmail')),tuku(env,fetcher).catch(()=>unavailable('tuku'))]);
   const accounts=results.flatMap(x=>x.accounts),messages=results.flatMap(x=>x.messages).sort((a,b)=>b.receivedAt.localeCompare(a.receivedAt)).slice(0,50);
   const complete=accounts.every(a=>a.status==='connected'&&Number.isSafeInteger(a.unreadCount));
-  return {accounts,messages,unreadCount:complete?accounts.reduce((n,a)=>n+a.unreadCount,0):null,generatedAt:new Date().toISOString()};
+  return {accounts,messages:emailInsights(messages),unreadCount:complete?accounts.reduce((n,a)=>n+a.unreadCount,0):null,generatedAt:new Date().toISOString()};
 }
 module.exports={inboxSnapshot};

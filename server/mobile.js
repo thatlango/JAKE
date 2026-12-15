@@ -12,6 +12,7 @@ const gcal=require('./gcal');
 const {daySnapshot}=require('./momentum');
 
 const {inboxSnapshot}=require('./inbox');
+const {calendarInsights,ownerAllowed,followupInput}=require('./personal-intelligence');
 const router=express.Router();
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,Number(value)||0));
 const safeText=(value,max=4000)=>String(value??'').trim().slice(0,max);
@@ -104,6 +105,45 @@ router.get('/inbox',async(req,res)=>{
   }catch{return res.status(503).json({error:'Inbox unavailable'});}
 });
 
+async function followups(owner){
+  return (await db.query(`SELECT id,title,status,priority,due_at,completed_at FROM work_items
+    WHERE source='jakeos-email-followup' AND metadata->>'coreUserId'=$1 AND status NOT IN ('done','cancelled')
+    ORDER BY due_at NULLS LAST,id LIMIT 100`,[owner])).rows;
+}
+router.get('/brief',async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  const owner=ownerAllowed(req.momentumUser);
+  const [day,home,mail,tracked]=await Promise.allSettled([
+    daySnapshot(),
+    Promise.all([commandCenterOverview(),opsOverview(),actionableWork(7),nextCommitment()]).then(([c,o,t,n])=>mobileHomeShape(c,o,t,n)),
+    owner?inboxSnapshot(req.momentumUser):Promise.resolve(null),
+    owner?followups(req.momentumUser.coreUserId):Promise.resolve(null)
+  ]);
+  const value=x=>x.status==='fulfilled'?x.value:null;
+  const d=value(day),h=value(home),m=value(mail),t=value(tracked);
+  const calendar=calendarInsights(d);
+  return res.json({generatedAt:new Date().toISOString(),day:d,home:h,calendar,inbox:m,followups:t,
+    coverage:{day:d!==null,home:h!==null,inbox:m!==null&&m.accounts.every(a=>a.status==='connected'),followups:t!==null}});
+});
+router.post('/inbox/followups',async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  if(!ownerAllowed(req.momentumUser))return res.status(403).json({error:'Inbox access denied'});
+  const owner=req.momentumUser.coreUserId,input=followupInput(owner,req.body);
+  if(!input)return res.status(422).json({error:'Invalid follow-up'});
+  try{
+    // Stable message+owner key makes retries safe; never overwrite a completed task.
+    const result=await db.query(`WITH inserted AS (
+      INSERT INTO work_items(id,title,description,status,priority,estimated_minutes,due_at,source,source_ref,tags,metadata)
+      VALUES($1,$2,'User-confirmed email follow-up','inbox','medium',15,$3,'jakeos-email-followup',$1,'["email-follow-up"]'::jsonb,$4::jsonb)
+      ON CONFLICT(id) DO NOTHING RETURNING id
+    ) INSERT INTO work_item_events(work_item_id,event_type,payload)
+      SELECT id,'created','{"source":"jakeos-email-followup"}'::jsonb FROM inserted RETURNING work_item_id`,
+      [input.id,input.title,input.dueAt,JSON.stringify({coreUserId:owner})]);
+    const task=(await db.query("SELECT * FROM work_items WHERE id=$1 AND source='jakeos-email-followup' AND metadata->>'coreUserId'=$2",[input.id,owner])).rows[0];
+    if(!task)return res.status(409).json({error:'Follow-up unavailable'});
+    return res.status(result.rowCount?201:200).json({task});
+  }catch{return res.status(503).json({error:'Follow-up could not be saved'});}
+});
 router.get('/day',async(_req,res)=>{
   try{res.set('Cache-Control','no-store').json(await daySnapshot());}
   catch(error){res.status(500).json({error:'JakeOS day plan is unavailable',detail:process.env.NODE_ENV==='development'?error.message:undefined});}

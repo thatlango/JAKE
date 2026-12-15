@@ -236,7 +236,7 @@ private val navItems = listOf(
 )
 
 @Composable
-fun JakeApp(repo: JakeRepository, openInbox: Boolean = false) {
+fun JakeApp(repo: JakeRepository, initialRoute: String = "home") {
     val vm: JakeViewModel = viewModel(factory = factory(repo))
     val signedIn by vm.signedIn.collectAsState()
     val busy by vm.busy.collectAsState()
@@ -247,6 +247,7 @@ fun JakeApp(repo: JakeRepository, openInbox: Boolean = false) {
     }
 
     val nav = rememberNavController()
+    LaunchedEffect(nav, initialRoute) { if (initialRoute != "home") nav.navigate(initialRoute) { launchSingleTop = true } }
     val entry by nav.currentBackStackEntryAsState()
     val route = entry?.destination?.route.orEmpty()
     val showBottom = route in navItems.map { it.route }
@@ -260,6 +261,8 @@ fun JakeApp(repo: JakeRepository, openInbox: Boolean = false) {
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                SmallFloatingActionButton(onClick = { nav.navigate("brief") }, containerColor = Color.White, contentColor = JakePurple) { Icon(Icons.Outlined.Checklist, "Daily brief") }
+                SmallFloatingActionButton(onClick = { nav.navigate("capture") }, containerColor = Color.White, contentColor = JakePurple) { Text("+", style=MaterialTheme.typography.titleLarge) }
                 SmallFloatingActionButton(
                     onClick = { nav.navigate("schedule/new") },
                     containerColor = Color.White,
@@ -274,10 +277,12 @@ fun JakeApp(repo: JakeRepository, openInbox: Boolean = false) {
             }
         }
     ) { padding ->
-        NavHost(navController = nav, startDestination = if (openInbox) "inbox" else "home", modifier = Modifier.padding(padding)) {
+        NavHost(navController = nav, startDestination = "home", modifier = Modifier.padding(padding)) {
             composable("home") { HomeScreen(vm, onLogout = vm::logout) }
             composable("work") { WorkScreen(vm) }
             composable("inbox") { InboxScreen(repo) }
+            composable("brief") { BriefScreen(repo, onBack={nav.popBackStack()}, onInbox={nav.navigate("inbox")}) }
+            composable("capture") { QuickCaptureScreen(repo, onBack={nav.popBackStack()}, onSchedule={nav.navigate("schedule/new")}) }
             composable("estate") { EstateScreen(vm) { nav.navigate("estate/${it}") } }
             composable("estate/{code}") { back -> ProductScreen(vm, nav, back.arguments?.getString("code").orEmpty()) }
             composable("watch") { WatchScreen(vm) }

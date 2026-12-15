@@ -27,6 +27,7 @@ fun InboxScreen(repo: JakeRepository) {
     var confirm by remember { mutableStateOf<InboxMessage?>(null) }
     var taskMessage by remember { mutableStateOf<String?>(null) }
     var saving by remember { mutableStateOf(false) }
+    var followupDays by remember { mutableStateOf(1) }
     val scope = rememberCoroutineScope()
     suspend fun refresh() {
         loading = true; error = null
@@ -42,6 +43,8 @@ fun InboxScreen(repo: JakeRepository) {
             "Tuku" -> it.source == "tuku"
             "Unread" -> it.unread
             "Priority" -> it.priority
+            "Review" -> it.needsReview
+            "Deadlines" -> it.deadlineCandidate != null
             else -> true
         }
     }
@@ -63,7 +66,7 @@ fun InboxScreen(repo: JakeRepository) {
         }
         item {
             LazyRow(horizontalArrangement=Arrangement.spacedBy(6.dp)) {
-                items(listOf("All","Personal","Tuku","Unread","Priority")) { option ->
+                items(listOf("All","Personal","Tuku","Unread","Priority","Review","Deadlines")) { option ->
                     FilterChip(selected=filter==option,onClick={filter=option},label={Text(option)})
                 }
             }
@@ -78,19 +81,21 @@ fun InboxScreen(repo: JakeRepository) {
                 Text(m.sender, fontWeight=if(m.unread) FontWeight.Bold else FontWeight.Normal, maxLines=1,overflow=TextOverflow.Ellipsis)
                 Text(m.subject,maxLines=2,overflow=TextOverflow.Ellipsis)
                 Text(m.account+" · "+time+if(m.priority) " · Priority" else "",style=MaterialTheme.typography.bodySmall)
-                TextButton(onClick={confirm=m},enabled=!saving) { Text("Create follow-up task") }
+                m.reviewReasons.forEach { Text(it,style=MaterialTheme.typography.bodySmall) }
+                m.deadlineCandidate?.let { Text("Possible deadline: "+it+" · Verify in original email",style=MaterialTheme.typography.bodySmall) }
+                TextButton(onClick={followupDays=1;confirm=m},enabled=!saving) { Text("Track follow-up") }
                 HorizontalDivider()
             }
         }
     }
     confirm?.let { m ->
-        AlertDialog(onDismissRequest={confirm=null},title={Text("Create follow-up task?")},text={Text("Follow up: "+m.subject)},confirmButton={
+        AlertDialog(onDismissRequest={confirm=null},title={Text("Create follow-up task?")},text={Column { Text("Follow up: "+m.subject); Text("Due at 09:00 Kampala time in:"); Row { listOf(1,3,7).forEach { days -> FilterChip(selected=days==followupDays,onClick={followupDays=days},label={Text(days.toString()+"d")}) } } }},confirmButton={
             TextButton(enabled=!saving,onClick={
                 confirm=null; saving=true
                 scope.launch {
                     try {
-                        repo.createTask(TaskCreateRequest(title=("Follow up: "+m.subject).take(240),description="Email from "+m.sender+" via "+m.account,priority=if(m.priority) "high" else "medium",tags=listOf("email-follow-up")))
-                        taskMessage="Follow-up task created."
+                        repo.trackFollowup(FollowupRequest(m.source,m.account,m.id,m.subject,followupDays))
+                        taskMessage="Follow-up saved or already tracked. See Brief or Work."
                     } catch(e: CancellationException) { throw e }
                     catch(e: Exception) { taskMessage="Task could not be created. Check Work before retrying." }
                     finally { saving=false }

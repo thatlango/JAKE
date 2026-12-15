@@ -15,7 +15,7 @@ class MainActivity : ComponentActivity() {
         val repository = JakeRepository(applicationContext)
         setContent {
             JakeTheme {
-                JakeApp(repository, intent.getBooleanExtra("open_inbox", false))
+                JakeApp(repository, initialRoute = when { intent.getBooleanExtra("open_inbox", false) -> "inbox"; else -> intent.getStringExtra("jake_route")?.takeIf { it in setOf("brief","capture","schedule/new") } ?: "home" })
             }
         }
     }
