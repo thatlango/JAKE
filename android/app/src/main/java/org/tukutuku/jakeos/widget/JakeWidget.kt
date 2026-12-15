@@ -30,8 +30,7 @@ class JakeWidgetProvider : AppWidgetProvider() {
         if (intent.action == JakeWidget.REFRESH) JakeWidget.schedule(context)
     }
     override fun onDisabled(context: Context) {
-        WorkManager.getInstance(context).cancelUniqueWork(JakeWidget.PERIODIC)
-        WorkManager.getInstance(context).cancelUniqueWork(JakeWidget.IMMEDIATE)
+        JakeWidget.stopIfUnused(context)
     }
 }
 
@@ -41,8 +40,15 @@ object JakeWidget {
     const val IMMEDIATE = "jake-widget-immediate"
     private fun ids(context: Context) = AppWidgetManager.getInstance(context)
         .getAppWidgetIds(ComponentName(context, JakeWidgetProvider::class.java))
+    private fun attentionIds(context: Context) = AppWidgetManager.getInstance(context)
+        .getAppWidgetIds(ComponentName(context, JakeAttentionProvider::class.java))
+    fun stopIfUnused(context: Context) {
+        if (ids(context).isNotEmpty() || attentionIds(context).isNotEmpty()) return
+        WorkManager.getInstance(context).cancelUniqueWork(PERIODIC)
+        WorkManager.getInstance(context).cancelUniqueWork(IMMEDIATE)
+    }
     fun schedule(context: Context) {
-        if (ids(context).isEmpty()) return
+        if (ids(context).isEmpty() && attentionIds(context).isEmpty()) return
         val work = WorkManager.getInstance(context)
         work.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP,
             PeriodicWorkRequestBuilder<JakeWidgetWorker>(30, TimeUnit.MINUTES).build())
@@ -64,7 +70,7 @@ object JakeWidget {
             manager.partiallyUpdateAppWidget(id, views)
         }
     }
-    internal fun render(context: Context, day: DayResponse?, home: HomeResponse?, status: String, inbox: InboxSnapshot? = null, previews: Boolean = false) {
+    internal fun render(context: Context, day: DayResponse?, home: HomeResponse?, status: String, inbox: InboxSnapshot? = null, previews: Boolean = false, brief: PersonalBrief? = null) {
         val manager = AppWidgetManager.getInstance(context)
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -117,6 +123,21 @@ object JakeWidget {
             }
             manager.updateAppWidget(id, views)
         }
+        attentionIds(context).forEach { id ->
+            val views = RemoteViews(context.packageName,R.layout.jake_attention_widget)
+            val openBrief = PendingIntent.getActivity(context, 3, Intent(context,MainActivity::class.java).putExtra("jake_route","brief"),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+            views.setOnClickPendingIntent(R.id.attention_open,openBrief)
+            views.setOnClickPendingIntent(R.id.attention_refresh,refresh)
+            views.setTextViewText(R.id.attention_status,status)
+            views.setTextViewText(R.id.attention_work,home?.let { "Overdue tasks: "+it.work.overdue+" · Estate: "+it.commandSummary.count } ?: "Work: unavailable")
+            val count=inbox?.messages?.count{it.needsReview}
+            val mailText=if(count==null) "Email: unavailable" else "Email review: "+count+if(brief?.coverage?.inbox==true) " recent" else " (partial)"
+            views.setTextViewText(R.id.attention_mail,mailText)
+            views.setTextViewText(R.id.attention_calendar,brief?.calendar?.let{"Potential conflicts: "+it.conflictCount} ?: "Calendar: unavailable")
+            views.setTextViewText(R.id.attention_followups,brief?.followups?.let{"Tracked follow-ups: "+it.size+if(it.size>=100)"+" else ""} ?: "Follow-ups: unavailable")
+            manager.updateAppWidget(id,views)
+        }
     }
 }
 
@@ -132,17 +153,19 @@ class JakeWidgetWorker(context: Context, params: WorkerParameters) : CoroutineWo
             return Result.success()
         }
         val account = repo.session.email
-        val day = safe { repo.widgetDay() }
-        val home = safe { repo.widgetHome() }
-        val inbox = safe { repo.inbox() }
+        val brief = safe { repo.brief() }
+        val day = brief?.day ?: if(brief==null) safe { repo.widgetDay() } else null
+        val home = brief?.home ?: if(brief==null) safe { repo.widgetHome() } else null
+        val inbox = brief?.inbox ?: if(brief==null) safe { repo.inbox() } else null
         val status = when {
             day == null && home == null -> "Unavailable · Open JakeOS"
             day == null || home == null -> "Partial data · Refresh"
+            inbox == null || brief?.coverage?.inbox != true -> "Email coverage incomplete"
             else -> "Updated " + DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.of("Africa/Kampala")).format(Instant.now())
         }
         synchronized(SessionStore::class.java) {
             if (repo.session.isSignedIn() && repo.session.email == account && account != null) {
-                JakeWidget.render(context, day, home, status, inbox, repo.session.showInboxPreviews)
+                JakeWidget.render(context, day, home, status, inbox, repo.session.showInboxPreviews, brief)
             } else {
                 JakeWidget.render(context, null, null, "Sign in to JakeOS")
             }
