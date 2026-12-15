@@ -17,7 +17,10 @@ interface JakeApi {
     suspend fun brief(): PersonalBrief
 
     @POST("inbox/followups")
-    suspend fun trackFollowup(@Body body: FollowupRequest): TaskEnvelope
+    suspend fun trackFollowup(@Body body: FollowupRequest): FollowupEnvelope
+
+    @POST("inbox/followups/{id}/complete")
+    suspend fun completeFollowup(@Path("id") id: String): FollowupEnvelope
 
     @GET("inbox")
     suspend fun inbox(): InboxSnapshot

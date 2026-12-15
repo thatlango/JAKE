@@ -9,4 +9,7 @@ data class CalendarConflict(val first: String, val second: String, val startsAt:
 data class FreeSlot(val startsAt: String, val endsAt: String, val minutes: Int)
 data class CalendarInsights(val conflictCount: Int = 0, val conflicts: List<CalendarConflict> = emptyList(), val freeSlots: List<FreeSlot> = emptyList(), val freeMinutes: Int = 0)
 data class BriefCoverage(val day: Boolean = false, val home: Boolean = false, val inbox: Boolean = false, val followups: Boolean = false)
-data class PersonalBrief(val generatedAt: String, val day: DayResponse? = null, val home: HomeResponse? = null, val calendar: CalendarInsights? = null, val inbox: InboxSnapshot? = null, val followups: List<WorkItem>? = null, val coverage: BriefCoverage = BriefCoverage())
+data class PersonalBrief(val generatedAt: String, val day: DayResponse? = null, val home: HomeResponse? = null, val calendar: CalendarInsights? = null, val inbox: InboxSnapshot? = null, val followups: List<PrivateFollowup>? = null, val coverage: BriefCoverage = BriefCoverage())
+
+data class PrivateFollowup(val id: String, val title: String, @com.squareup.moshi.Json(name="due_at") val dueAt: String, @com.squareup.moshi.Json(name="completed_at") val completedAt: String? = null)
+data class FollowupEnvelope(val item: PrivateFollowup)

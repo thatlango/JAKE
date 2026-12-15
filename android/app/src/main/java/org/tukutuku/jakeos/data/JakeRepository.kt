@@ -176,7 +176,8 @@ class JakeRepository(private val context: Context) {
     suspend fun widgetHome(): HomeResponse = api.home()
     suspend fun inbox(): InboxSnapshot = api.inbox()
     suspend fun brief(): PersonalBrief = api.brief()
-    suspend fun trackFollowup(request: FollowupRequest): WorkItem = api.trackFollowup(request).task
+    suspend fun trackFollowup(request: FollowupRequest): PrivateFollowup = api.trackFollowup(request).item
+    suspend fun completeFollowup(id: String): PrivateFollowup = api.completeFollowup(id).item
 
     fun setWidgetPreviews(enabled: Boolean) {
         synchronized(SessionStore::class.java) {

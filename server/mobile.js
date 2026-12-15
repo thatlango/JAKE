@@ -106,8 +106,8 @@ router.get('/inbox',async(req,res)=>{
 });
 
 async function followups(owner){
-  return (await db.query(`SELECT id,title,status,priority,due_at,completed_at FROM work_items
-    WHERE source='jakeos-email-followup' AND metadata->>'coreUserId'=$1 AND status NOT IN ('done','cancelled')
+  return (await db.query(`SELECT id,title,due_at,completed_at FROM private_email_followups
+    WHERE owner_id=$1 AND completed_at IS NULL
     ORDER BY due_at NULLS LAST,id LIMIT 100`,[owner])).rows;
 }
 router.get('/brief',async(req,res)=>{
@@ -131,18 +131,23 @@ router.post('/inbox/followups',async(req,res)=>{
   const owner=req.momentumUser.coreUserId,input=followupInput(owner,req.body);
   if(!input)return res.status(422).json({error:'Invalid follow-up'});
   try{
-    // Stable message+owner key makes retries safe; never overwrite a completed task.
-    const result=await db.query(`WITH inserted AS (
-      INSERT INTO work_items(id,title,description,status,priority,estimated_minutes,due_at,source,source_ref,tags,metadata)
-      VALUES($1,$2,'User-confirmed email follow-up','inbox','medium',15,$3,'jakeos-email-followup',$1,'["email-follow-up"]'::jsonb,$4::jsonb)
-      ON CONFLICT(id) DO NOTHING RETURNING id
-    ) INSERT INTO work_item_events(work_item_id,event_type,payload)
-      SELECT id,'created','{"source":"jakeos-email-followup"}'::jsonb FROM inserted RETURNING work_item_id`,
-      [input.id,input.title,input.dueAt,JSON.stringify({coreUserId:owner})]);
-    const task=(await db.query("SELECT * FROM work_items WHERE id=$1 AND source='jakeos-email-followup' AND metadata->>'coreUserId'=$2",[input.id,owner])).rows[0];
-    if(!task)return res.status(409).json({error:'Follow-up unavailable'});
-    return res.status(result.rowCount?201:200).json({task});
+    // Private tracker, separate from the shared Work store.
+    const result=await db.query(`INSERT INTO private_email_followups(owner_id,id,title,due_at)
+      VALUES($1,$2,$3,$4) ON CONFLICT(owner_id,id) DO NOTHING RETURNING id`,[owner,input.id,input.title,input.dueAt]);
+    const item=(await db.query('SELECT id,title,due_at,completed_at FROM private_email_followups WHERE owner_id=$1 AND id=$2',[owner,input.id])).rows[0];
+    if(!item)return res.status(409).json({error:'Follow-up unavailable'});
+    return res.status(result.rowCount?201:200).json({item});
   }catch{return res.status(503).json({error:'Follow-up could not be saved'});}
+});
+router.post('/inbox/followups/:id/complete',async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  if(!ownerAllowed(req.momentumUser))return res.status(403).json({error:'Inbox access denied'});
+  if(!/^mail_[a-f0-9]{64}$/.test(req.params.id))return res.status(404).json({error:'Follow-up not found'});
+  try{
+    const item=(await db.query(`UPDATE private_email_followups SET completed_at=COALESCE(completed_at,NOW())
+      WHERE owner_id=$1 AND id=$2 RETURNING id,title,due_at,completed_at`,[req.momentumUser.coreUserId,req.params.id])).rows[0];
+    return item?res.json({item}):res.status(404).json({error:'Follow-up not found'});
+  }catch{return res.status(503).json({error:'Follow-up could not be completed'});}
 });
 router.get('/day',async(_req,res)=>{
   try{res.set('Cache-Control','no-store').json(await daySnapshot());}

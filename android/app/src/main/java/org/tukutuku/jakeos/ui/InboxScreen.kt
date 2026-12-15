@@ -89,18 +89,18 @@ fun InboxScreen(repo: JakeRepository) {
         }
     }
     confirm?.let { m ->
-        AlertDialog(onDismissRequest={confirm=null},title={Text("Create follow-up task?")},text={Column { Text("Follow up: "+m.subject); Text("Due at 09:00 Kampala time in:"); Row { listOf(1,3,7).forEach { days -> FilterChip(selected=days==followupDays,onClick={followupDays=days},label={Text(days.toString()+"d")}) } } }},confirmButton={
+        AlertDialog(onDismissRequest={confirm=null},title={Text("Track private follow-up?")},text={Column { Text("Follow up: "+m.subject); Text("Due at 09:00 Kampala time in:"); Row { listOf(1,3,7).forEach { days -> FilterChip(selected=days==followupDays,onClick={followupDays=days},label={Text(days.toString()+"d")}) } } }},confirmButton={
             TextButton(enabled=!saving,onClick={
                 confirm=null; saving=true
                 scope.launch {
                     try {
                         repo.trackFollowup(FollowupRequest(m.source,m.account,m.id,m.subject,followupDays))
-                        taskMessage="Follow-up saved or already tracked. See Brief or Work."
+                        taskMessage="Follow-up saved or already tracked. See Brief."
                     } catch(e: CancellationException) { throw e }
-                    catch(e: Exception) { taskMessage="Task could not be created. Check Work before retrying." }
+                    catch(e: Exception) { taskMessage="Follow-up could not be saved. You can safely retry." }
                     finally { saving=false }
                 }
-            }){Text("Create")}
+            }){Text("Track")}
         },dismissButton={TextButton(onClick={confirm=null}){Text("Cancel")}})
     }
 }

@@ -23,6 +23,8 @@ fun BriefScreen(repo: JakeRepository, onBack: () -> Unit, onInbox: () -> Unit) {
     var brief by remember { mutableStateOf<PersonalBrief?>(null) }
     var loading by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var completing by remember { mutableStateOf<String?>(null) }
+    var actionError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
     suspend fun refresh() {
         loading=true; error=null
@@ -93,8 +95,22 @@ fun BriefScreen(repo: JakeRepository, onBack: () -> Unit, onInbox: () -> Unit) {
             items(b.followups.orEmpty(),key={it.id}){task->
                 Text(task.title)
                 Text("Due "+briefTime(task.dueAt),style=MaterialTheme.typography.bodySmall)
+                TextButton(enabled=completing==null&&!loading,onClick={
+                    completing=task.id; actionError=null
+                    scope.launch {
+                        try {
+                            repo.completeFollowup(task.id)
+                            brief=brief?.copy(followups=brief?.followups.orEmpty().filter{it.id!=task.id})
+                        }catch(e:CancellationException){throw e}
+                        catch(e:Exception){actionError="Completion not confirmed. You can safely retry."}
+                        finally{completing=null}
+                    }
+                }){Text("Mark complete")}
             }
-            item { Text("Mark completed in Work. Tracking does not detect sent replies or deliver notifications.",style=MaterialTheme.typography.bodySmall) }
+            item {
+                actionError?.let{Text(it,color=MaterialTheme.colorScheme.error)}
+                Text("Private tracking. Does not detect sent replies or deliver notifications.",style=MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }
