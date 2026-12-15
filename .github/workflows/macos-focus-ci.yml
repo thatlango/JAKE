@@ -1,0 +1,20 @@
+name: JakeOS macOS Focus CI
+on:
+  pull_request:
+    paths:
+      - 'macos/**'
+      - '.github/workflows/macos-focus-ci.yml'
+  workflow_dispatch:
+jobs:
+  qa:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test and build universal QA app
+        run: bash macos/scripts/qa-build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jakeos-macos-focus-qa
+          path: macos/dist/JakeOS-Focus-QA.zip*
+          if-no-files-found: error
