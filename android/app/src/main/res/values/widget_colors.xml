@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- TDS tokens.css blob b375dca5c4d5684931873cca2757db8ccd7fc28f; OKLCH to sRGB. -->
+<resources>
+    <color name="widget_surface">#FFFFFF</color>
+    <color name="widget_foreground">#111C19</color>
+    <color name="widget_foreground_secondary">#545D5A</color>
+    <color name="widget_primary">#006881</color>
+</resources>

@@ -70,7 +70,7 @@ private class SnapshotCache(private val context: Context) {
     fun clear() = runCatching { dir.listFiles()?.forEach { it.delete() } }
 }
 
-class JakeRepository(context: Context) {
+class JakeRepository(private val context: Context) {
     val session = SessionStore(context)
     private val cache = SnapshotCache(context)
     private val moshi = Moshi.Builder().add(KotlinJsonAdapterFactory()).build()
@@ -95,8 +95,11 @@ class JakeRepository(context: Context) {
                 if (!response.isSuccessful) return@use null
                 val envelope = authAdapter.fromJson(response.body?.string().orEmpty())
                 val payload = envelope?.payload() ?: return@use null
-                session.save(payload)
-                payload.session.accessToken
+                synchronized(SessionStore::class.java) {
+                    if (session.refreshToken != refresh || !session.isSignedIn()) return@use null
+                    session.save(payload)
+                    payload.session.accessToken
+                }
             }
         }.getOrNull()
     }
@@ -150,14 +153,22 @@ class JakeRepository(context: Context) {
     suspend fun login(email: String, password: String): TukuUser {
         val payload = authApi.login(LoginRequest(email.trim(), password)).payload()
             ?: error("Tuku Auth did not return a JakeOS session")
-        session.save(payload)
+        synchronized(SessionStore::class.java) { session.save(payload) }
+        org.tukutuku.jakeos.widget.JakeWidget.schedule(context)
         return payload.user
     }
 
     fun logout() {
-        session.clear()
-        cache.clear()
+        synchronized(SessionStore::class.java) {
+            session.clear()
+            cache.clear()
+            org.tukutuku.jakeos.widget.JakeWidget.clear(context)
+        }
     }
+
+    // Widget reads intentionally bypass the shared snapshot cache.
+    suspend fun widgetDay(): DayResponse = api.day()
+    suspend fun widgetHome(): HomeResponse = api.home()
 
     suspend fun day(): Loaded<DayResponse> = cached("day", moshi.adapter(DayResponse::class.java)) { api.day() }
     suspend fun home(): Loaded<HomeResponse> = cached("home", moshi.adapter(HomeResponse::class.java)) { api.home() }
