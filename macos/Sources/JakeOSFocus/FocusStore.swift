@@ -24,8 +24,8 @@ final class FocusStore: ObservableObject {
         blockedApps = blockedApps.filter { FocusPolicy.canHide($0.key) }
         // Never resume enforcement after an unclean termination, even if deadline is future.
         // Native Focus must have its own expiry, independent of this process.
-        if let old = decode(FocusSession.self, "active") {
-            record(old, outcome: "interrupted by restart")
+        if decode(FocusSession.self, "active") != nil {
+            // The time spent focused before an unclean exit is unknown; do not inflate history.
             status = "Previous session interrupted. Check Control Centre for remaining system Focus."
         }
         defaults.removeObject(forKey: "active")

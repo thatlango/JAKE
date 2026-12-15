@@ -47,7 +47,7 @@ struct FocusView: View {
                     Toggle("Request macOS Focus via Shortcut", isOn: $systemFocus)
                     if systemFocus {
                         Toggle("I set up and tested the timed JakeOS shortcut", isOn: $confirmedSetup)
-                        Text("The Shortcut must set only JakeOS Work Focus until the supplied deadline. JakeOS cannot read the actual system Focus state.").font(.caption)
+                        Text("The Shortcut must set only JakeOS Work Focus until the supplied deadline. JakeOS cannot read the actual system Focus state. Keep emergency contacts allowed.").font(.caption)
                     }
                     Button("Start focus") {
                         store.start(profile: profile, minutes: Int(minutes) ?? 0, task: task, hideApps: hideApps, systemFocus: systemFocus)
@@ -58,7 +58,7 @@ struct FocusView: View {
                 }
                 Divider()
                 Text("Distraction controls").font(.headline)
-                Text("Selected apps are hidden, not closed. Stronger app and website limits are configured in Screen Time.").font(.caption)
+                Text("Selected apps are hidden, not closed. Apple system apps and designated recovery/work apps are protected. Stronger app and website limits are configured in Screen Time.").font(.caption)
                 ForEach(store.blockedApps.keys.sorted(), id: \.self) { id in
                     HStack {
                         Text(store.blockedApps[id] ?? id); Spacer()
