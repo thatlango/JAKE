@@ -53,7 +53,7 @@ fun FocusScreen(repo:JakeRepository,onBack:()->Unit,onChanged:()->Unit){
         state=FocusController.current(c);remaining=state?.let{FocusController.remaining(it)}?:0L
         policy=FocusController.hasPolicyAccess(c);alarms=FocusController.exactAlarmAvailable(c)
         rule=FocusController.ruleStatus(c,state);cleanup=FocusController.cleanupPending(c)
-        history=FocusController.history(c);onChanged()
+        onChanged()
     }
     fun settings(action:String,uri:Uri?=null){
         try{c.startActivity(Intent(action).apply{if(uri!=null)data=uri})}
@@ -65,8 +65,11 @@ fun FocusScreen(repo:JakeRepository,onBack:()->Unit,onChanged:()->Unit){
     }
     LaunchedEffect(Unit){
         while(true){
+            val previous=state?.id
             if(state!=null&&FocusController.remaining(state!!)<=0)FocusController.reconcile(c)
-            update();delay(1000)
+            update()
+            if(previous!=state?.id)history=FocusController.history(c)
+            delay(1000)
         }
     }
     val active=state
@@ -81,11 +84,11 @@ fun FocusScreen(repo:JakeRepository,onBack:()->Unit,onChanged:()->Unit){
             Text(rule)
             Text("Email and Brief held in JakeOS. App and website restrictions require Android settings.")
             Button(onClick={showEnd=true},modifier=Modifier.fillMaxWidth()){Text("End focus")}
-            TextButton(onClick={val r=FocusController.end(c,"emergency_exit");message=r.message;update()}){Text("Immediate exit")}
+            TextButton(onClick={val r=FocusController.end(c,"emergency_exit");message=r.message;update();history=FocusController.history(c)}){Text("Immediate exit")}
         }else{
             if(cleanup){
                 Text(rule,color=MaterialTheme.colorScheme.error)
-                TextButton(onClick={settings(Settings.ACTION_ZEN_MODE_SETTINGS)}){Text("Open Android Modes")}
+                TextButton(onClick={settings(Settings.ACTION_ZEN_MODE_PRIORITY_SETTINGS)}){Text("Open Android Modes")}
                 TextButton(onClick={message=FocusController.end(c,"cleanup").message;update()}){Text("Retry release")}
             }
             Text("Profile",style=MaterialTheme.typography.titleMedium)
@@ -132,6 +135,6 @@ fun FocusScreen(repo:JakeRepository,onBack:()->Unit,onChanged:()->Unit){
         }
     }
     if(showEnd)AlertDialog(onDismissRequest={showEnd=false},title={Text("End Work Focus?")},text={Text("JakeOS will release its own notification rule and resume inbox access.")},
-        confirmButton={TextButton(onClick={showEnd=false;message=FocusController.end(c).message;update()}){Text("End")}},
+        confirmButton={TextButton(onClick={showEnd=false;message=FocusController.end(c).message;update();history=FocusController.history(c)}){Text("End")}},
         dismissButton={TextButton(onClick={showEnd=false}){Text("Continue focus")}})
 }

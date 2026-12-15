@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.SystemClock
 import android.service.notification.Condition
 import android.service.notification.ZenPolicy
+import androidx.annotation.RequiresApi
 import androidx.work.*
 import org.json.JSONArray
 import org.json.JSONObject
@@ -62,7 +63,7 @@ object FocusController {
     fun remaining(s:FocusState)=FocusPolicy.remainingMillis(s.endElapsed,s.endWall,SystemClock.elapsedRealtime(),System.currentTimeMillis())
     fun current(c:Context):FocusState?=synchronized(lock){
         val s=raw(c)?:return@synchronized null
-        val owner=session(c)?.coreUserId
+        val owner=session(c)?.takeIf{it.isSignedIn()}?.coreUserId
         if(owner==null||owner!=s.owner||remaining(s)<=0||SystemClock.elapsedRealtime()<s.startElapsed)null else s
     }
     fun isActive(c:Context)=current(c)!=null
@@ -109,6 +110,7 @@ object FocusController {
             manager.automaticZenRules.values.none{it.conditionId.toString().startsWith(PREFIX)}
         }.getOrDefault(false)
     }
+    @RequiresApi(35)
     private fun createRule(c:Context,s:FocusState):String {
         check(Build.VERSION.SDK_INT>=35)
         val policy=ZenPolicy.Builder()
@@ -116,7 +118,7 @@ object FocusController {
             .allowRepeatCallers(true).allowAlarms(true)
             .allowMessages(ZenPolicy.PEOPLE_TYPE_NONE).allowConversations(ZenPolicy.CONVERSATION_SENDERS_NONE)
             .allowReminders(false).allowEvents(false).allowMedia(false).allowSystem(true)
-            .showAllVisualEffects(false).build()
+            .hideAllVisualEffects().build()
         val rule=AutomaticZenRule.Builder("JakeOS Work Focus",conditionUri(s.id))
             .setConfigurationActivity(ComponentName(c,MainActivity::class.java))
             .setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
@@ -140,6 +142,7 @@ object FocusController {
             // Establish expiry before activating any OS rule.
             schedule(c,s)
             if(silence){
+                check(Build.VERSION.SDK_INT>=35)
                 s=s.copy(ruleId=createRule(c,s))
                 check(save(c,s))
                 nm(c).setAutomaticZenRuleState(s.ruleId!!,Condition(conditionUri(s.id),"Work Focus",Condition.STATE_TRUE))
@@ -151,7 +154,10 @@ object FocusController {
             val released=!silence||releaseOwned(c)
             prefs(c).edit().remove(ACTIVE).putBoolean(CLEANUP,!released).commit()
             cancelExact(c)
-            if(released)WorkManager.getInstance(c).cancelUniqueWork(WORK)
+            if(released){
+            WorkManager.getInstance(c).cancelUniqueWork(WORK)
+            WorkManager.getInstance(c).cancelUniqueWork(WORK+"-cleanup")
+        }
             JakeFocusWidget.render(c)
             FocusResult(false,if(released)"Focus could not start." else "Check Android Modes: rule release not confirmed.")
         }
@@ -176,11 +182,11 @@ object FocusController {
         val s=raw(c)
         val needsRelease=s?.silenceRequested==true||cleanupPending(c)
         val released=!needsRelease||releaseOwned(c)
-        if(s!=null)record(c,s,outcome)
+        if(s!=null)runCatching{record(c,s,outcome)}
         prefs(c).edit().remove(ACTIVE).putBoolean(CLEANUP,!released).commit()
         cancelExact(c)
         if(released)WorkManager.getInstance(c).cancelUniqueWork(WORK)
-        else WorkManager.getInstance(c).enqueueUniqueWork(WORK,ExistingWorkPolicy.REPLACE,
+        else WorkManager.getInstance(c).enqueueUniqueWork(WORK+"-cleanup",ExistingWorkPolicy.KEEP,
             OneTimeWorkRequestBuilder<FocusExpiryWorker>().setInitialDelay(1,TimeUnit.MINUTES).build())
         JakeFocusWidget.render(c)
         JakeWidget.schedule(c)

@@ -251,7 +251,12 @@ fun JakeApp(repo: JakeRepository, initialRoute: String = "home") {
     val focusContext=LocalContext.current.applicationContext
     var focusActive by remember { mutableStateOf(FocusController.isActive(focusContext)) }
     LaunchedEffect(Unit) {
-        while (true) { focusActive=FocusController.isActive(focusContext); delay(1000) }
+        while (true) {
+            val active=FocusController.isActive(focusContext)
+            if(focusActive&&!active)FocusController.reconcile(focusContext)
+            focusActive=active
+            delay(1000)
+        }
     }
     val nav = rememberNavController()
     LaunchedEffect(nav, initialRoute) { if (initialRoute != "home") nav.navigate(initialRoute) { launchSingleTop = true } }

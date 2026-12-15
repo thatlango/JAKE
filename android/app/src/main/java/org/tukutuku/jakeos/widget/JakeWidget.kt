@@ -184,6 +184,7 @@ class JakeWidgetWorker(context: Context, params: WorkerParameters) : CoroutineWo
         val status = when {
             day == null && home == null -> "Unavailable · Open JakeOS"
             day == null || home == null -> "Partial data · Refresh"
+            FocusController.isActive(context) -> "Work Focus active"
             inbox == null || brief?.coverage?.inbox != true -> "Email coverage incomplete"
             else -> "Updated " + DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.of("Africa/Kampala")).format(Instant.now())
         }
