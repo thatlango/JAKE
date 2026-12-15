@@ -1,0 +1,6 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="12dp" android:background="@drawable/widget_background">
+    <TextView android:id="@+id/focus_widget_profile" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Work Focus" android:textColor="@color/widget_primary" android:textSize="18sp" android:textStyle="bold" android:maxLines="1"/>
+    <Chronometer android:id="@+id/focus_widget_timer" android:layout_width="match_parent" android:layout_height="wrap_content" android:textColor="@color/widget_foreground" android:textSize="28sp" android:countDown="true" android:visibility="gone"/>
+    <TextView android:id="@+id/focus_widget_status" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Inactive" android:textSize="12sp" android:textColor="@color/widget_foreground_secondary" android:maxLines="2"/>
+    <TextView android:id="@+id/focus_widget_open" android:layout_width="match_parent" android:layout_height="48dp" android:gravity="center_vertical" android:text="Open Work Focus" android:textColor="@color/widget_primary" android:textSize="14sp"/>
+</LinearLayout>

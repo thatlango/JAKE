@@ -7,6 +7,9 @@ import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import java.io.File
+import java.io.IOException
+import java.util.UUID
+import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
 import okhttp3.Authenticator
 import okhttp3.Credentials
@@ -43,8 +46,20 @@ class SessionStore(context: Context) {
         get() = prefs.getString("display_name", null)
         set(value) = prefs.edit().putString("display_name", value).apply()
 
-    fun save(payload: AuthPayload) {
-        prefs.edit()
+    val coreUserId: String? get() = prefs.getString("core_user_id", null)
+    val generation: String? get() = prefs.getString("session_generation", null)
+
+    var showInboxPreviews: Boolean
+        get() = prefs.getBoolean("widget_inbox_previews", false)
+        set(value) = prefs.edit().putBoolean("widget_inbox_previews", value).apply()
+
+    fun save(payload: AuthPayload, newLogin: Boolean = false) {
+        val newGeneration = if (newLogin) UUID.randomUUID().toString() else generation
+        val editor = prefs.edit()
+        if (newLogin || coreUserId != payload.user.coreUserId) editor.remove("widget_inbox_previews")
+        editor
+            .putString("core_user_id", payload.user.coreUserId)
+            .putString("session_generation", newGeneration)
             .putString("access_token", payload.session.accessToken)
             .putString("refresh_token", payload.session.refreshToken)
             .putString("email", payload.user.email)
@@ -53,7 +68,7 @@ class SessionStore(context: Context) {
     }
 
     fun clear() = prefs.edit().clear().apply()
-    fun isSignedIn() = !accessToken.isNullOrBlank() && !refreshToken.isNullOrBlank()
+    fun isSignedIn() = !accessToken.isNullOrBlank() && !refreshToken.isNullOrBlank() && !coreUserId.isNullOrBlank() && !generation.isNullOrBlank()
 }
 
 data class Loaded<T>(val data: T?, val stale: Boolean = false, val error: String? = null)
@@ -70,7 +85,10 @@ private class SnapshotCache(private val context: Context) {
     fun clear() = runCatching { dir.listFiles()?.forEach { it.delete() } }
 }
 
-class JakeRepository(context: Context) {
+private data class SessionStamp(val generation: String, val owner: String)
+
+class JakeRepository(private val context: Context) {
+    companion object { private val refreshLock = Any() }
     val session = SessionStore(context)
     private val cache = SnapshotCache(context)
     private val moshi = Moshi.Builder().add(KotlinJsonAdapterFactory()).build()
@@ -82,8 +100,16 @@ class JakeRepository(context: Context) {
         .readTimeout(25, TimeUnit.SECONDS)
         .build()
 
-    private fun refreshSynchronously(): String? {
-        val refresh = session.refreshToken ?: return null
+    private fun stamp(): SessionStamp? = synchronized(SessionStore::class.java) {
+        if (!session.isSignedIn()) null
+        else SessionStamp(session.generation ?: return@synchronized null, session.coreUserId ?: return@synchronized null)
+    }
+
+    private fun refreshSynchronously(expected: SessionStamp): String? {
+        val refresh = synchronized(SessionStore::class.java) {
+            if (stamp() != expected) return null
+            session.refreshToken ?: return null
+        }
         val body = moshi.adapter(RefreshRequest::class.java).toJson(RefreshRequest(refresh)).toRequestBody(mediaJson)
         val request = Request.Builder()
             .url(BuildConfig.JAKEOS_API_BASE_URL + "auth/refresh")
@@ -95,30 +121,44 @@ class JakeRepository(context: Context) {
                 if (!response.isSuccessful) return@use null
                 val envelope = authAdapter.fromJson(response.body?.string().orEmpty())
                 val payload = envelope?.payload() ?: return@use null
-                session.save(payload)
-                payload.session.accessToken
+                synchronized(SessionStore::class.java) {
+                    if (stamp() != expected || session.refreshToken != refresh || payload.user.coreUserId != expected.owner) return@use null
+                    session.save(payload)
+                    payload.session.accessToken
+                }
             }
         }.getOrNull()
     }
 
     private val authenticator = Authenticator { _: Route?, response ->
         if (responseCount(response) >= 2) return@Authenticator null
-        val prior = response.request.header("Authorization")?.removePrefix("Bearer ")
-        val current = session.accessToken
-        if (!current.isNullOrBlank() && current != prior) {
-            return@Authenticator response.request.newBuilder().header("Authorization", "Bearer $current").build()
+        val expected = response.request.tag(SessionStamp::class.java) ?: return@Authenticator null
+        synchronized(refreshLock) {
+            if (stamp() != expected) return@synchronized null
+            val prior = response.request.header("Authorization")?.removePrefix("Bearer ")
+            val current = session.accessToken
+            val token = if (!current.isNullOrBlank() && current != prior) current else refreshSynchronously(expected)
+            if (token.isNullOrBlank() || stamp() != expected) null
+            else response.request.newBuilder().header("Authorization", "Bearer $token").build()
         }
-        val refreshed = refreshSynchronously() ?: return@Authenticator null
-        response.request.newBuilder().header("Authorization", "Bearer $refreshed").build()
     }
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .addInterceptor { chain ->
-            val builder = chain.request().newBuilder().header("Accept", "application/json")
-            session.accessToken?.takeIf { it.isNotBlank() }?.let { builder.header("Authorization", "Bearer $it") }
-            chain.proceed(builder.build())
+            val (expected, request) = synchronized(SessionStore::class.java) {
+                val active = stamp() ?: throw IOException("Sign-in required")
+                val token = session.accessToken ?: throw IOException("Sign-in required")
+                active to chain.request().newBuilder().header("Accept", "application/json")
+                    .header("Authorization", "Bearer $token").tag(SessionStamp::class.java, active).build()
+            }
+            val response = chain.proceed(request)
+            if (stamp() != expected) {
+                response.close()
+                throw IOException("Session changed")
+            }
+            response
         }
         .authenticator(authenticator)
         .apply {
@@ -150,13 +190,40 @@ class JakeRepository(context: Context) {
     suspend fun login(email: String, password: String): TukuUser {
         val payload = authApi.login(LoginRequest(email.trim(), password)).payload()
             ?: error("Tuku Auth did not return a JakeOS session")
-        session.save(payload)
+        org.tukutuku.jakeos.focus.FocusController.end(context,"new_login")
+        synchronized(SessionStore::class.java) {
+            cache.clear()
+            org.tukutuku.jakeos.widget.JakeWidget.clear(context)
+            session.save(payload, newLogin = true)
+        }
+        org.tukutuku.jakeos.widget.JakeWidget.schedule(context)
         return payload.user
     }
 
     fun logout() {
-        session.clear()
-        cache.clear()
+        org.tukutuku.jakeos.focus.FocusController.end(context,"signed_out")
+        synchronized(SessionStore::class.java) {
+            session.clear()
+            cache.clear()
+            org.tukutuku.jakeos.widget.JakeWidget.clear(context)
+        }
+    }
+
+    // Widget reads intentionally bypass the shared snapshot cache.
+    suspend fun widgetDay(): DayResponse = api.day()
+    suspend fun widgetHome(): HomeResponse = api.home()
+    suspend fun inbox(): InboxSnapshot = api.inbox()
+    suspend fun brief(): PersonalBrief = api.brief()
+    suspend fun trackFollowup(request: FollowupRequest): PrivateFollowup = api.trackFollowup(request).item
+    suspend fun completeFollowup(id: String): PrivateFollowup = api.completeFollowup(id).item
+
+    fun setWidgetPreviews(enabled: Boolean) {
+        synchronized(SessionStore::class.java) {
+            if (!session.isSignedIn()) return
+            session.showInboxPreviews = enabled
+            if (!enabled) org.tukutuku.jakeos.widget.JakeWidget.hidePreviews(context)
+        }
+        org.tukutuku.jakeos.widget.JakeWidget.schedule(context)
     }
 
     suspend fun day(): Loaded<DayResponse> = cached("day", moshi.adapter(DayResponse::class.java)) { api.day() }
@@ -172,14 +239,28 @@ class JakeRepository(context: Context) {
     suspend fun askJake(message: String, history: List<AiHistory>) = aiApi.ai(AiRequest(message, history))
 
     private suspend fun <T> cached(key: String, adapter: JsonAdapter<T>, fetch: suspend () -> T): Loaded<T> {
+        val expected = stamp() ?: return Loaded(null, error = "Sign-in required")
+        val scopedKey = expected.generation + "-" + key
         return try {
             val value = fetch()
-            cache.put(key, adapter, value)
-            Loaded(value, stale = false)
-        } catch (error: Throwable) {
-            val fallback = cache.get(key, adapter)
-            if (fallback != null) Loaded(fallback, stale = true, error = error.message)
-            else Loaded(null, stale = false, error = error.message ?: "JakeOS is unavailable")
+            synchronized(SessionStore::class.java) {
+                if (stamp() != expected) Loaded(null, error = "Session changed")
+                else {
+                    cache.put(scopedKey, adapter, value)
+                    Loaded(value, stale = false)
+                }
+            }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Exception) {
+            synchronized(SessionStore::class.java) {
+                if (stamp() != expected) Loaded(null, error = "Session changed")
+                else {
+                    val fallback = cache.get(scopedKey, adapter)
+                    if (fallback != null) Loaded(fallback, stale = true, error = error.message)
+                    else Loaded(null, stale = false, error = error.message ?: "JakeOS is unavailable")
+                }
+            }
         }
     }
 

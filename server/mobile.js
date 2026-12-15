@@ -11,6 +11,8 @@ const {interpretJakeCommand,status:aiStatus}=require('./ai');
 const gcal=require('./gcal');
 const {daySnapshot}=require('./momentum');
 
+const {inboxSnapshot}=require('./inbox');
+const {calendarInsights,ownerAllowed,followupInput}=require('./personal-intelligence');
 const router=express.Router();
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,Number(value)||0));
 const safeText=(value,max=4000)=>String(value??'').trim().slice(0,max);
@@ -94,6 +96,59 @@ router.get('/health',async(_,res)=>res.json({status:'ok',app:'JakeOS Mobile API'
 router.use(momentumAuth());
 router.get('/me',(req,res)=>res.set('Cache-Control','no-store').json({authenticated:true,user:req.momentumUser,ai:aiStatus()}));
 
+router.get('/inbox',async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  try{
+    const snapshot=await inboxSnapshot(req.momentumUser);
+    if(!snapshot)return res.status(403).json({error:'Inbox access not configured for this identity'});
+    return res.json(snapshot);
+  }catch{return res.status(503).json({error:'Inbox unavailable'});}
+});
+
+async function followups(owner){
+  return (await db.query(`SELECT id,title,due_at,completed_at FROM private_email_followups
+    WHERE owner_id=$1 AND completed_at IS NULL
+    ORDER BY due_at NULLS LAST,id LIMIT 100`,[owner])).rows;
+}
+router.get('/brief',async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  const owner=ownerAllowed(req.momentumUser);
+  const [day,home,mail,tracked]=await Promise.allSettled([
+    daySnapshot(),
+    Promise.all([commandCenterOverview(),opsOverview(),actionableWork(7),nextCommitment()]).then(([c,o,t,n])=>mobileHomeShape(c,o,t,n)),
+    owner?inboxSnapshot(req.momentumUser):Promise.resolve(null),
+    owner?followups(req.momentumUser.coreUserId):Promise.resolve(null)
+  ]);
+  const value=x=>x.status==='fulfilled'?x.value:null;
+  const d=value(day),h=value(home),m=value(mail),t=value(tracked);
+  const calendar=calendarInsights(d);
+  return res.json({generatedAt:new Date().toISOString(),day:d,home:h,calendar,inbox:m,followups:t,
+    coverage:{day:d!==null,home:h!==null,inbox:m!==null&&m.accounts.every(a=>a.status==='connected'),followups:t!==null}});
+});
+router.post('/inbox/followups',async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  if(!ownerAllowed(req.momentumUser))return res.status(403).json({error:'Inbox access denied'});
+  const owner=req.momentumUser.coreUserId,input=followupInput(owner,req.body);
+  if(!input)return res.status(422).json({error:'Invalid follow-up'});
+  try{
+    // Private tracker, separate from the shared Work store.
+    const result=await db.query(`INSERT INTO private_email_followups(owner_id,id,title,due_at)
+      VALUES($1,$2,$3,$4) ON CONFLICT(owner_id,id) DO NOTHING RETURNING id`,[owner,input.id,input.title,input.dueAt]);
+    const item=(await db.query('SELECT id,title,due_at,completed_at FROM private_email_followups WHERE owner_id=$1 AND id=$2',[owner,input.id])).rows[0];
+    if(!item)return res.status(409).json({error:'Follow-up unavailable'});
+    return res.status(result.rowCount?201:200).json({item});
+  }catch{return res.status(503).json({error:'Follow-up could not be saved'});}
+});
+router.post('/inbox/followups/:id/complete',async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  if(!ownerAllowed(req.momentumUser))return res.status(403).json({error:'Inbox access denied'});
+  if(!/^mail_[a-f0-9]{64}$/.test(req.params.id))return res.status(404).json({error:'Follow-up not found'});
+  try{
+    const item=(await db.query(`UPDATE private_email_followups SET completed_at=COALESCE(completed_at,NOW())
+      WHERE owner_id=$1 AND id=$2 RETURNING id,title,due_at,completed_at`,[req.momentumUser.coreUserId,req.params.id])).rows[0];
+    return item?res.json({item}):res.status(404).json({error:'Follow-up not found'});
+  }catch{return res.status(503).json({error:'Follow-up could not be completed'});}
+});
 router.get('/day',async(_req,res)=>{
   try{res.set('Cache-Control','no-store').json(await daySnapshot());}
   catch(error){res.status(500).json({error:'JakeOS day plan is unavailable',detail:process.env.NODE_ENV==='development'?error.message:undefined});}

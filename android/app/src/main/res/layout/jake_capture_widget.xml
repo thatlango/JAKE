@@ -1,0 +1,8 @@
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:padding="12dp" android:background="@drawable/widget_background">
+    <TextView android:id="@+id/capture_label" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Quick capture" android:textColor="@color/widget_foreground" android:textSize="18sp" android:maxLines="1" android:ellipsize="end" android:textStyle="bold"/>
+    <LinearLayout android:layout_width="match_parent" android:layout_height="48dp" android:orientation="horizontal">
+        <TextView android:id="@+id/capture_task" android:layout_width="0dp" android:layout_weight="1" android:layout_height="48dp" android:gravity="center" android:text="Task / note" android:textColor="@color/widget_primary" android:textSize="13sp" android:textStyle="bold"/>
+        <TextView android:id="@+id/capture_schedule" android:layout_width="0dp" android:layout_weight="1" android:layout_height="48dp" android:gravity="center" android:text="Event" android:textColor="@color/widget_primary" android:textSize="13sp" android:textStyle="bold"/>
+        <TextView android:id="@+id/capture_brief" android:layout_width="0dp" android:layout_weight="1" android:layout_height="48dp" android:gravity="center" android:text="Brief" android:textColor="@color/widget_primary" android:textSize="13sp" android:textStyle="bold"/>
+    </LinearLayout>
+</LinearLayout>

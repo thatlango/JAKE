@@ -13,6 +13,18 @@ interface JakeApi {
     @POST("auth/refresh")
     suspend fun refresh(@Body body: RefreshRequest): AuthEnvelope
 
+    @GET("brief")
+    suspend fun brief(): PersonalBrief
+
+    @POST("inbox/followups")
+    suspend fun trackFollowup(@Body body: FollowupRequest): FollowupEnvelope
+
+    @POST("inbox/followups/{id}/complete")
+    suspend fun completeFollowup(@Path("id") id: String): FollowupEnvelope
+
+    @GET("inbox")
+    suspend fun inbox(): InboxSnapshot
+
     @GET("day")
     suspend fun day(): DayResponse
 

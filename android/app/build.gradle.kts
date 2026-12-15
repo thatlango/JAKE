@@ -12,8 +12,8 @@ android {
         applicationId = "org.tukutuku.jakeos"
         minSdk = 26
         targetSdk = 35
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 4
+        versionName = "0.4.0-qa"
         buildConfigField("String", "JAKEOS_API_BASE_URL", "\"https://jakeos.tukutuku.org/api/mobile/v1/\"")
     }
 
@@ -38,6 +38,7 @@ dependencies {
     androidTestImplementation(platform("androidx.compose:compose-bom:2024.12.01"))
 
     implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
     implementation("androidx.activity:activity-compose:1.10.0")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.7")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7")
