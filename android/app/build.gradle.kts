@@ -12,8 +12,8 @@ android {
         applicationId = "org.tukutuku.jakeos"
         minSdk = 26
         targetSdk = 35
-        versionCode = 3
-        versionName = "0.3.0-qa"
+        versionCode = 4
+        versionName = "0.4.0-qa"
         buildConfigField("String", "JAKEOS_API_BASE_URL", "\"https://jakeos.tukutuku.org/api/mobile/v1/\"")
     }
 

@@ -11,6 +11,7 @@ import android.widget.RemoteViews
 import androidx.work.*
 import org.tukutuku.jakeos.MainActivity
 import org.tukutuku.jakeos.R
+import org.tukutuku.jakeos.focus.FocusController
 import org.tukutuku.jakeos.data.*
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
@@ -73,7 +74,23 @@ object JakeWidget {
             manager.partiallyUpdateAppWidget(id, views)
         }
     }
+    fun deferEmail(context:Context) {
+        hidePreviews(context)
+        val manager=AppWidgetManager.getInstance(context)
+        ids(context).forEach { id ->
+            val v=RemoteViews(context.packageName,R.layout.jake_widget)
+            v.setTextViewText(R.id.widget_inbox,"Inbox held during Work Focus")
+            manager.partiallyUpdateAppWidget(id,v)
+        }
+        attentionIds(context).forEach{id->
+            val v=RemoteViews(context.packageName,R.layout.jake_attention_widget)
+            v.setTextViewText(R.id.attention_mail,"Email held during Work Focus")
+            v.setTextViewText(R.id.attention_followups,"Follow-ups held during Work Focus")
+            manager.partiallyUpdateAppWidget(id,v)
+        }
+    }
     internal fun render(context: Context, day: DayResponse?, home: HomeResponse?, status: String, inbox: InboxSnapshot? = null, previews: Boolean = false, brief: PersonalBrief? = null) {
+        val held=FocusController.isActive(context)
         val manager = AppWidgetManager.getInstance(context)
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
@@ -115,9 +132,9 @@ object JakeWidget {
                     label + " " + accounts.sumOf { it.unreadCount ?: 0 }
                 else label + " —"
             }?.joinToString(" · ")
-            views.setTextViewText(R.id.widget_inbox, summary?.takeIf { it.isNotBlank() } ?: "Inbox: unavailable")
+            views.setTextViewText(R.id.widget_inbox, if(held) "Inbox held during Work Focus" else summary?.takeIf { it.isNotBlank() } ?: "Inbox: unavailable")
             views.setOnClickPendingIntent(R.id.widget_inbox, openInbox)
-            val recent = if (previews && h >= 260) inbox?.messages.orEmpty().take(if (h >= 300) 2 else 1) else emptyList()
+            val recent = if (!held && previews && h >= 260) inbox?.messages.orEmpty().take(if (h >= 300) 2 else 1) else emptyList()
             listOf(R.id.widget_email_1, R.id.widget_email_2).forEachIndexed { i, view ->
                 val m = recent.getOrNull(i)
                 views.setTextViewText(view, m?.let { it.sender + " · " + it.subject }.orEmpty())
@@ -136,9 +153,9 @@ object JakeWidget {
             views.setTextViewText(R.id.attention_work,home?.let { "Overdue tasks: "+it.work.overdue+" · Estate: "+it.commandSummary.count } ?: "Work: unavailable")
             val count=inbox?.messages?.count{it.needsReview}
             val mailText=if(count==null) "Email: unavailable" else "Email review: "+count+if(brief?.coverage?.inbox==true) " recent" else " (partial)"
-            views.setTextViewText(R.id.attention_mail,mailText)
+            views.setTextViewText(R.id.attention_mail,if(held)"Email held during Work Focus" else mailText)
             views.setTextViewText(R.id.attention_calendar,brief?.calendar?.let{"Potential conflicts: "+it.conflictCount} ?: "Calendar: unavailable")
-            views.setTextViewText(R.id.attention_followups,brief?.followups?.let{"Tracked follow-ups: "+it.size+if(it.size>=100)"+" else ""} ?: "Follow-ups: unavailable")
+            views.setTextViewText(R.id.attention_followups,if(held)"Follow-ups held during Work Focus" else brief?.followups?.let{"Tracked follow-ups: "+it.size+if(it.size>=100)"+" else ""} ?: "Follow-ups: unavailable")
             manager.updateAppWidget(id,views)
         }
     }
@@ -158,10 +175,12 @@ class JakeWidgetWorker(context: Context, params: WorkerParameters) : CoroutineWo
                 null
             } else repo.session.generation
         } ?: return@withLock Result.success()
-        val brief = safe { repo.brief() }
+        FocusController.reconcile(context)
+        JakeFocusWidget.render(context)
+        val brief = if(FocusController.isActive(context)) null else safe { repo.brief() }
         val day = brief?.day ?: if(brief==null) safe { repo.widgetDay() } else null
         val home = brief?.home ?: if(brief==null) safe { repo.widgetHome() } else null
-        val inbox = brief?.inbox ?: if(brief==null) safe { repo.inbox() } else null
+        val inbox = brief?.inbox ?: if(brief==null && !FocusController.isActive(context)) safe { repo.inbox() } else null
         val status = when {
             day == null && home == null -> "Unavailable · Open JakeOS"
             day == null || home == null -> "Partial data · Refresh"

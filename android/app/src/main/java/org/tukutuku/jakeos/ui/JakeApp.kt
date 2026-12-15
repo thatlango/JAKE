@@ -58,6 +58,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import org.tukutuku.jakeos.focus.FocusController
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -246,6 +248,11 @@ fun JakeApp(repo: JakeRepository, initialRoute: String = "home") {
         return
     }
 
+    val focusContext=LocalContext.current.applicationContext
+    var focusActive by remember { mutableStateOf(FocusController.isActive(focusContext)) }
+    LaunchedEffect(Unit) {
+        while (true) { focusActive=FocusController.isActive(focusContext); delay(1000) }
+    }
     val nav = rememberNavController()
     LaunchedEffect(nav, initialRoute) { if (initialRoute != "home") nav.navigate(initialRoute) { launchSingleTop = true } }
     val entry by nav.currentBackStackEntryAsState()
@@ -261,6 +268,7 @@ fun JakeApp(repo: JakeRepository, initialRoute: String = "home") {
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                SmallFloatingActionButton(onClick = { nav.navigate("focus") }, containerColor = Color.White, contentColor = JakePurple) { Text("Focus", style=MaterialTheme.typography.labelMedium) }
                 SmallFloatingActionButton(onClick = { nav.navigate("brief") }, containerColor = Color.White, contentColor = JakePurple) { Icon(Icons.Outlined.Checklist, "Daily brief") }
                 SmallFloatingActionButton(onClick = { nav.navigate("capture") }, containerColor = Color.White, contentColor = JakePurple) { Text("+", style=MaterialTheme.typography.titleLarge) }
                 SmallFloatingActionButton(
@@ -280,8 +288,9 @@ fun JakeApp(repo: JakeRepository, initialRoute: String = "home") {
         NavHost(navController = nav, startDestination = "home", modifier = Modifier.padding(padding)) {
             composable("home") { HomeScreen(vm, onLogout = vm::logout) }
             composable("work") { WorkScreen(vm) }
-            composable("inbox") { InboxScreen(repo) }
-            composable("brief") { BriefScreen(repo, onBack={nav.popBackStack()}, onInbox={nav.navigate("inbox")}) }
+            composable("inbox") { if(focusActive) FocusHeldScreen { nav.navigate("focus") } else InboxScreen(repo) }
+            composable("focus") { FocusScreen(repo,onBack={nav.popBackStack()},onChanged={focusActive=FocusController.isActive(focusContext)}) }
+            composable("brief") { if(focusActive) FocusHeldScreen { nav.navigate("focus") } else BriefScreen(repo, onBack={nav.popBackStack()}, onInbox={nav.navigate("inbox")}) }
             composable("capture") { QuickCaptureScreen(repo, onBack={nav.popBackStack()}, onSchedule={nav.navigate("schedule/new")}) }
             composable("estate") { EstateScreen(vm) { nav.navigate("estate/${it}") } }
             composable("estate/{code}") { back -> ProductScreen(vm, nav, back.arguments?.getString("code").orEmpty()) }

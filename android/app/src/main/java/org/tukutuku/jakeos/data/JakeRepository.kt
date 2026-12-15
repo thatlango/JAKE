@@ -190,6 +190,7 @@ class JakeRepository(private val context: Context) {
     suspend fun login(email: String, password: String): TukuUser {
         val payload = authApi.login(LoginRequest(email.trim(), password)).payload()
             ?: error("Tuku Auth did not return a JakeOS session")
+        org.tukutuku.jakeos.focus.FocusController.end(context,"new_login")
         synchronized(SessionStore::class.java) {
             cache.clear()
             org.tukutuku.jakeos.widget.JakeWidget.clear(context)
@@ -200,6 +201,7 @@ class JakeRepository(private val context: Context) {
     }
 
     fun logout() {
+        org.tukutuku.jakeos.focus.FocusController.end(context,"signed_out")
         synchronized(SessionStore::class.java) {
             session.clear()
             cache.clear()
