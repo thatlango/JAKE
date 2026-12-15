@@ -53,9 +53,22 @@ object JakeWidget {
         WorkManager.getInstance(context).cancelUniqueWork(IMMEDIATE)
         render(context, null, null, "Sign in to JakeOS")
     }
-    internal fun render(context: Context, day: DayResponse?, home: HomeResponse?, status: String) {
+    fun hidePreviews(context: Context) {
+        val manager = AppWidgetManager.getInstance(context)
+        ids(context).forEach { id ->
+            val views = RemoteViews(context.packageName, R.layout.jake_widget)
+            listOf(R.id.widget_email_1, R.id.widget_email_2).forEach {
+                views.setTextViewText(it, "")
+                views.setViewVisibility(it, View.GONE)
+            }
+            manager.partiallyUpdateAppWidget(id, views)
+        }
+    }
+    internal fun render(context: Context, day: DayResponse?, home: HomeResponse?, status: String, inbox: InboxSnapshot? = null, previews: Boolean = false) {
         val manager = AppWidgetManager.getInstance(context)
         val open = PendingIntent.getActivity(context, 0, Intent(context, MainActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val openInbox = PendingIntent.getActivity(context, 2, Intent(context, MainActivity::class.java).putExtra("open_inbox", true),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val refresh = PendingIntent.getBroadcast(context, 1,
             Intent(context, JakeWidgetProvider::class.java).setAction(REFRESH),
@@ -87,7 +100,21 @@ object JakeWidget {
                 views.setTextViewText(view, lines.getOrNull(i).orEmpty())
                 views.setViewVisibility(view, if (i < maxRows && i < lines.size) View.VISIBLE else View.GONE)
             }
-            views.setTextViewText(R.id.widget_inbox, "Inbox: connection required")
+            val summary = inbox?.accounts?.groupBy { it.source }?.map { (source, accounts) ->
+                val label = if (source == "gmail") "Gmail" else "Tuku"
+                if (accounts.all { it.status == "connected" && it.unreadCount != null })
+                    label + " " + accounts.sumOf { it.unreadCount ?: 0 }
+                else label + " —"
+            }?.joinToString(" · ")
+            views.setTextViewText(R.id.widget_inbox, summary?.takeIf { it.isNotBlank() } ?: "Inbox: unavailable")
+            views.setOnClickPendingIntent(R.id.widget_inbox, openInbox)
+            val recent = if (previews && h >= 260) inbox?.messages.orEmpty().take(if (h >= 300) 2 else 1) else emptyList()
+            listOf(R.id.widget_email_1, R.id.widget_email_2).forEachIndexed { i, view ->
+                val m = recent.getOrNull(i)
+                views.setTextViewText(view, m?.let { it.sender + " · " + it.subject }.orEmpty())
+                views.setViewVisibility(view, if (m == null) View.GONE else View.VISIBLE)
+                views.setOnClickPendingIntent(view, openInbox)
+            }
             manager.updateAppWidget(id, views)
         }
     }
@@ -107,6 +134,7 @@ class JakeWidgetWorker(context: Context, params: WorkerParameters) : CoroutineWo
         val account = repo.session.email
         val day = safe { repo.widgetDay() }
         val home = safe { repo.widgetHome() }
+        val inbox = safe { repo.inbox() }
         val status = when {
             day == null && home == null -> "Unavailable · Open JakeOS"
             day == null || home == null -> "Partial data · Refresh"
@@ -114,7 +142,7 @@ class JakeWidgetWorker(context: Context, params: WorkerParameters) : CoroutineWo
         }
         synchronized(SessionStore::class.java) {
             if (repo.session.isSignedIn() && repo.session.email == account && account != null) {
-                JakeWidget.render(context, day, home, status)
+                JakeWidget.render(context, day, home, status, inbox, repo.session.showInboxPreviews)
             } else {
                 JakeWidget.render(context, null, null, "Sign in to JakeOS")
             }

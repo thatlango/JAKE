@@ -13,6 +13,9 @@ interface JakeApi {
     @POST("auth/refresh")
     suspend fun refresh(@Body body: RefreshRequest): AuthEnvelope
 
+    @GET("inbox")
+    suspend fun inbox(): InboxSnapshot
+
     @GET("day")
     suspend fun day(): DayResponse
 

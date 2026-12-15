@@ -30,6 +30,7 @@ import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Logout
+import androidx.compose.material.icons.outlined.MailOutline
 import androidx.compose.material.icons.outlined.MonitorHeart
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Send
@@ -229,12 +230,13 @@ private data class NavItem(val route: String, val label: String, val icon: Image
 private val navItems = listOf(
     NavItem("home", "Home", Icons.Outlined.Home),
     NavItem("work", "Work", Icons.Outlined.Checklist),
+    NavItem("inbox", "Inbox", Icons.Outlined.MailOutline),
     NavItem("estate", "Estate", Icons.Outlined.Apps),
     NavItem("watch", "Watch", Icons.Outlined.MonitorHeart)
 )
 
 @Composable
-fun JakeApp(repo: JakeRepository) {
+fun JakeApp(repo: JakeRepository, openInbox: Boolean = false) {
     val vm: JakeViewModel = viewModel(factory = factory(repo))
     val signedIn by vm.signedIn.collectAsState()
     val busy by vm.busy.collectAsState()
@@ -272,9 +274,10 @@ fun JakeApp(repo: JakeRepository) {
             }
         }
     ) { padding ->
-        NavHost(navController = nav, startDestination = "home", modifier = Modifier.padding(padding)) {
+        NavHost(navController = nav, startDestination = if (openInbox) "inbox" else "home", modifier = Modifier.padding(padding)) {
             composable("home") { HomeScreen(vm, onLogout = vm::logout) }
             composable("work") { WorkScreen(vm) }
+            composable("inbox") { InboxScreen(repo) }
             composable("estate") { EstateScreen(vm) { nav.navigate("estate/${it}") } }
             composable("estate/{code}") { back -> ProductScreen(vm, nav, back.arguments?.getString("code").orEmpty()) }
             composable("watch") { WatchScreen(vm) }

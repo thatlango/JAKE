@@ -43,7 +43,12 @@ class SessionStore(context: Context) {
         get() = prefs.getString("display_name", null)
         set(value) = prefs.edit().putString("display_name", value).apply()
 
+    var showInboxPreviews: Boolean
+        get() = prefs.getBoolean("widget_inbox_previews", false)
+        set(value) = prefs.edit().putBoolean("widget_inbox_previews", value).apply()
+
     fun save(payload: AuthPayload) {
+        if (email != payload.user.email) prefs.edit().remove("widget_inbox_previews").apply()
         prefs.edit()
             .putString("access_token", payload.session.accessToken)
             .putString("refresh_token", payload.session.refreshToken)
@@ -169,6 +174,15 @@ class JakeRepository(private val context: Context) {
     // Widget reads intentionally bypass the shared snapshot cache.
     suspend fun widgetDay(): DayResponse = api.day()
     suspend fun widgetHome(): HomeResponse = api.home()
+    suspend fun inbox(): InboxSnapshot = api.inbox()
+
+    fun setWidgetPreviews(enabled: Boolean) {
+        synchronized(SessionStore::class.java) {
+            session.showInboxPreviews = enabled
+            if (!enabled) org.tukutuku.jakeos.widget.JakeWidget.hidePreviews(context)
+        }
+        org.tukutuku.jakeos.widget.JakeWidget.schedule(context)
+    }
 
     suspend fun day(): Loaded<DayResponse> = cached("day", moshi.adapter(DayResponse::class.java)) { api.day() }
     suspend fun home(): Loaded<HomeResponse> = cached("home", moshi.adapter(HomeResponse::class.java)) { api.home() }

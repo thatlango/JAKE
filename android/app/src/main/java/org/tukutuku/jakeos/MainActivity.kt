@@ -15,7 +15,7 @@ class MainActivity : ComponentActivity() {
         val repository = JakeRepository(applicationContext)
         setContent {
             JakeTheme {
-                JakeApp(repository)
+                JakeApp(repository, intent.getBooleanExtra("open_inbox", false))
             }
         }
     }

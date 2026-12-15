@@ -11,6 +11,7 @@ const {interpretJakeCommand,status:aiStatus}=require('./ai');
 const gcal=require('./gcal');
 const {daySnapshot}=require('./momentum');
 
+const {inboxSnapshot}=require('./inbox');
 const router=express.Router();
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,Number(value)||0));
 const safeText=(value,max=4000)=>String(value??'').trim().slice(0,max);
@@ -93,6 +94,15 @@ async function createTaskFromAction(action,user){
 router.get('/health',async(_,res)=>res.json({status:'ok',app:'JakeOS Mobile API',version:'1.0',db:await db.ping(),time:new Date().toISOString()}));
 router.use(momentumAuth());
 router.get('/me',(req,res)=>res.set('Cache-Control','no-store').json({authenticated:true,user:req.momentumUser,ai:aiStatus()}));
+
+router.get('/inbox',async(req,res)=>{
+  res.set('Cache-Control','no-store');
+  try{
+    const snapshot=await inboxSnapshot(req.momentumUser);
+    if(!snapshot)return res.status(403).json({error:'Inbox access not configured for this identity'});
+    return res.json(snapshot);
+  }catch{return res.status(503).json({error:'Inbox unavailable'});}
+});
 
 router.get('/day',async(_req,res)=>{
   try{res.set('Cache-Control','no-store').json(await daySnapshot());}
