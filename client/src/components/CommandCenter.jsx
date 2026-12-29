@@ -45,7 +45,7 @@ export default function CommandCenter({ navigate, module = 'dashboard' }) {
 
   const suggestions = useMemo(() => {
     const contextual = MODULE_COMMANDS[module] || [];
-    return [...contextual, ...BASE_COMMANDS].slice(0, 6);
+    return [...['My priorities','Revenue moves','Prepare next bid','My deadlines','Delivery risks','Agent status','Help'].map(label=>({label,prompt:label})),...contextual.slice(0,1)];
   }, [module]);
 
   useEffect(() => {
@@ -85,6 +85,30 @@ export default function CommandCenter({ navigate, module = 'dashboard' }) {
     bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, loading]);
 
+  const pending=messages.filter(m=>m.delegation&&!m.finished).map(m=>m.delegation.workId).join(',');
+  useEffect(()=>{
+    if(!open||!pending)return;
+    let stopped=false,timer;
+    async function poll(){
+      await Promise.all(pending.split(',').map(async id=>{
+        try{
+          const r=await fetch('/api/work/items/'+encodeURIComponent(id)+'/agent',{signal:AbortSignal.timeout(8000)});
+          if(!r.ok)throw Error();
+          const {dispatch:d}=await r.json();
+          if(stopped||!d)return;
+          const finished=['blocked','review','failed','completed'].includes(d.state);
+          const content=d.state==='review'?'Ready for review\n\n'+(d.result_content||d.result_summary):
+            d.state==='completed'?'Accepted in Work.':finished?(d.failure_reason||d.result_summary||'Check Work for details.'):
+            !d.local_executable?'Waiting for an external executor. No action confirmed.':
+            d.state==='working'?d.requested_agent_name+' is working. Results stay in Work.':'Queued for '+d.requested_agent_name+'.';
+          setMessages(ms=>ms.map(m=>m.delegation?.workId===id&&m.content!==content?{...m,content,finished}:m));
+          if(finished)window.dispatchEvent(new Event('jake:changed'));
+        }catch{if(!stopped)setMessages(ms=>ms.map(m=>m.delegation?.workId===id?{...m,content:'Status unavailable. Retrying… Check Work for details.'}:m));}
+      }));
+      if(!stopped)timer=setTimeout(poll,3500);
+    }
+    poll();return()=>{stopped=true;clearTimeout(timer);};
+  },[pending,open]);
   const send = async (text) => {
     const q = (text ?? input).trim();
     if (!q || loading) return;
@@ -96,25 +120,27 @@ export default function CommandCenter({ navigate, module = 'dashboard' }) {
       estate: 'estate', accounts: 'accounts', users: 'accounts', invoices: 'cashflow', money: 'cashflow', alerts: 'alerts', grants: 'opportunities', proposals: 'opportunities'
     };
     const lower = q.toLowerCase();
-    if ((lower.includes('open revenue plan')||lower.includes('show revenue plan')||lower.includes('go to revenue plan')||lower.includes('open finance')||lower.includes('show finance')||lower.includes('go to finance')) && navigate) {
-      navigate('revenue-sprint',{view:'plan'});
-      setOpen(false);
-      return;
+    if(['open finance','show finance','go to finance','open revenue plan','show revenue plan','go to revenue plan'].includes(lower)){navigate('revenue-sprint',{view:'plan'});setOpen(false);return;}
+    for(const [kw,mod] of Object.entries(navMap)){
+      if(['go to ','open ','show '].some(prefix=>lower===prefix+kw)){navigate(mod);setOpen(false);return;}
     }
-    for (const [kw, mod] of Object.entries(navMap)) {
-      if ((lower.includes(`go to ${kw}`) || lower.includes(`open ${kw}`) || lower.includes(`show ${kw}`)) && navigate) {
-        navigate(mod);
-        setOpen(false);
-        return;
-      }
-    }
-
     const newMessages = [...messages, { role: 'user', content: q }];
     setMessages(newMessages);
     setLoading(true);
 
     const explicitlyDelegated=/^\s*(delegate\s*:|ask\s+(?:the\s+)?agents?\s+to|have\s+(?:the\s+)?agents?\s+|use\s+(?:the\s+)?agents?\s+to)/i.test(q);
-    if(agentMode||explicitlyDelegated){
+    const task=q.match(/^(?:create|add|capture)\s+(?:a\s+)?task(?:\s*:\s*|\s+(?:to\s+)?)(.+)$/is);
+    if(task){
+      try{
+        const res=await fetch('/api/work/items',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:task[1],status:'inbox',source:'jakeos-capture'})});
+        const body=await res.json();
+        if(!res.ok||!body.item?.id)throw Error(body.error||'Check your Work inbox.');
+        setMessages([...newMessages,{role:'assistant',content:'Saved in Work • Inbox\n'+body.item.title,item:body.item.id}]);
+        window.dispatchEvent(new Event('jake:changed'));
+      }catch(e){setInput(q);setMessages([...newMessages,{role:'assistant',content:'Could not confirm the task. Check Work before retrying.'}]);}
+      setLoading(false);return;
+    }
+    if(agentMode||explicitlyDelegated||/^(?:please\s+)?(?:draft|rewrite|write|prepare|\/?tuku-pm|fix|implement|debug|deploy|submit|send|publish|apply|pay|delete|transfer|build (?:the|a|an) (?:app|website|feature|api))\b/i.test(q)){
       try{
         const requestId=(globalThis.crypto?.randomUUID?.()||('jake_'+Date.now()+'_'+Math.random().toString(36).slice(2)));
         const response=await fetch('/api/jake/delegate',{
@@ -124,6 +150,7 @@ export default function CommandCenter({ navigate, module = 'dashboard' }) {
         });
         const data=await response.json().catch(()=>({}));
         if(!response.ok||!data.work?.id||!data.dispatch?.id)throw new Error(data.error||'JakeOS could not create delegated work.');
+        window.dispatchEvent(new Event("jake:changed"));
         const reply=data.reply||('Added to Work and assigned to '+data.dispatch.requested_agent_name+'. It will return for review when ready.');
         setMessages([...newMessages,{role:'assistant',content:reply,delegation:{workId:data.work.id,dispatchId:data.dispatch.id,agent:data.dispatch.requested_agent_name}}]);
       }catch(e){
@@ -136,6 +163,8 @@ export default function CommandCenter({ navigate, module = 'dashboard' }) {
     try {
       let liveContext = '';
       try {
+        const quick=await fetch('/api/jake/brief',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({request:q})});
+        if(quick.ok){const {reply}=await quick.json();if(reply){setMessages([...newMessages,{role:'assistant',content:reply}]);setLoading(false);return;}}
         const overviewResponse = await fetch('/api/overview');
         if (overviewResponse.ok) {
           const overview = await overviewResponse.json();
@@ -146,7 +175,7 @@ export default function CommandCenter({ navigate, module = 'dashboard' }) {
       const res = await fetch('/api/claude', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: newMessages, systemPrompt: `${SYSTEM}${liveContext}` })
+        body: JSON.stringify({ messages: newMessages.slice(-10).map(({role,content})=>({role,content:content.slice(0,8000)})), systemPrompt: `${SYSTEM}${liveContext}` })
       });
       const data = await res.json();
       const reply = data.content?.[0]?.text || data.error || 'Jake could not produce a response.';
@@ -177,7 +206,7 @@ export default function CommandCenter({ navigate, module = 'dashboard' }) {
             <>
               <div>
                 <div className="px-brief-label">Useful from here</div>
-                <div style={{fontSize:13,color:'var(--px-muted)',lineHeight:1.55}}>Jake reads the live operating context and helps decide what deserves attention, rather than just searching records.</div>
+                <div style={{fontSize:13,color:'var(--px-muted)',lineHeight:1.55}}>Use “Create task: Call a partner” to save work. Start with “Draft” to receive a document for review. Code changes and online searches need a separate executor.</div>
               </div>
               <div className="px-jake-suggestions">
                 {suggestions.map((cmd, i) => <button key={i} className="px-jake-suggestion" onClick={() => send(cmd.prompt)}>{cmd.label}</button>)}
@@ -188,9 +217,10 @@ export default function CommandCenter({ navigate, module = 'dashboard' }) {
           {messages.map((m, i) => (
             <div key={i}>
               <div className="px-jake-role">{m.role === 'user' ? 'You' : 'Jake'}</div>
-              <div className={`px-jake-message px-jake-message--${m.role === 'user' ? 'user' : 'assistant'}`}>{m.content}</div>
+              <div style={{whiteSpace:"pre-wrap",overflowWrap:"anywhere"}} className={`px-jake-message px-jake-message--${m.role === 'user' ? 'user' : 'assistant'}`}>{m.content}</div>
+              {m.item&&<button className="px-jake-suggestion" onClick={()=>{navigate("work",{id:m.item});setOpen(false)}}>Open task</button>}
               {m.delegation&&<div className="px-row" style={{marginTop:7}}>
-                <button className="px-jake-suggestion" onClick={()=>{navigate?.('work');setOpen(false);}}>Open Work</button>
+                <button className="px-jake-suggestion" onClick={()=>{navigate?.('work',{id:m.delegation.workId});setOpen(false);}}>Open Work</button>
                 <button className="px-jake-suggestion" onClick={()=>{navigate?.('agents');setOpen(false);}}>Open Agents</button>
               </div>}
             </div>
@@ -220,7 +250,7 @@ export default function CommandCenter({ navigate, module = 'dashboard' }) {
           />
           <button className="px-jake-send" aria-label="Send" onClick={() => send()} disabled={!input.trim() || loading}>↑</button>
         </div>
-        <div className="px-jake-foot">{agentMode?'Agent mode: creates Work, delegates it, and returns the result for review · ':''}Enter to send · Shift+Enter for a new line · Esc to close</div>
+        <div className="px-jake-foot">{agentMode?'Agent mode saves requests in Work · ':''}Enter to send · Shift+Enter for a new line · Esc to close</div>
       </section>
     </div>
   );

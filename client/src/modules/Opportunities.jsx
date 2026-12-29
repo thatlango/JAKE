@@ -3,30 +3,32 @@ import OpportunityDetail from './OpportunityDetail';
 import './opportunity-detail.css';
 import { askClaude } from '../api/claude';
 import { Button, EmptyState, LoadingRows, PageHeader, Panel, Pill, StateBanner, formatMoney, relativeDate } from '../components/ProductUI';
+import { activeOpportunity, deadlineLabel, dueSoon, expiredLead, deadlineSort, opportunityStats, QUALITY_FIELDS, qualityGaps, validSourceUrl } from './opportunity-state.mjs';
 
-const VIEWS=[['overview','Overview'],['discover','Discover'],['pipeline','Pipeline'],['applications','Applications'],['watches','Watches']];
+const VIEWS=[['overview','Overview'],['discover','Discover'],['pipeline','Pipeline'],['applications','Applications'],['watches','Watches'],['expired','Expired'],['quality','Data quality']];
 const STAGES=['Watching','Qualifying','Pursuing','Drafting','Submitted','Decision','Won','Lost'];
 const TYPES=['Opportunity','Role','Consultancy','Tender','Grant','RFP','Framework Agreement','Partnership','Challenge','Programme','Supplier','Other'];
 const AUDIENCES=['Jacob','Tuku-Tuku','Both'];
 const POSTURES=['Apply','Bid','Recruit Specialists & Bid','Consortium Bid','Consider','No-Bid'];
-const EMPTY={title:'',org:'',audience:'Tuku-Tuku',opportunityType:'Consultancy',stage:'Watching',deadline:'',valueAmount:'',currency:'USD',fitScore:0,bidPosture:'Consider',sourceUrl:'',location:'',nextAction:'',notes:'',watchProfileId:''};
+const EMPTY={title:'',org:'',audience:'Tuku-Tuku',opportunityType:'Consultancy',stage:'Watching',deadline:'',valueAmount:'',currency:'USD',fitScore:0,bidPosture:'Consider',sourceUrl:'',location:'',nextAction:'',notes:'',watchProfileId:'',opportunitySummary:'',fitSummary:'',sourceContext:'',sourceChecked:false,assessmentRecorded:false};
 const stageTone=s=>s==='Won'?'success':s==='Lost'||s==='Closed'?'danger':s==='Submitted'||s==='Decision'?'info':s==='Pursuing'||s==='Drafting'?'warning':'neutral';
 const audienceTone=a=>a==='Jacob'?'info':a==='Tuku-Tuku'?'brand':'neutral';
 const fitTone=s=>String(s||'').toLowerCase().includes('strong')?'success':String(s||'').toLowerCase().includes('good')?'brand':String(s||'').toLowerCase().includes('conditional')||String(s||'').toLowerCase().includes('verification')?'warning':String(s||'').toLowerCase().includes('weak')||String(s||'').toLowerCase().includes('not eligible')?'danger':'neutral';
-const kampalaDate=d=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Africa/Kampala'}).format(d);
-const overdue=o=>!!o.deadline&&!['Won','Lost','Closed'].includes(o.stage)&&(o.deadline.length===10?o.deadline<kampalaDate(new Date()):new Date(o.deadline)<new Date());
-const dueSoon=o=>o.deadline&&!overdue(o)&&o.deadline.slice(0,10)<=kampalaDate(new Date(Date.now()+14*86400000));
+
 const score=o=>Number(o.fit_score||0)>0?String(o.fit_score)+'/5':Number(o.relevance_score||0)>0?String(o.relevance_score)+'%':'—';
 
-function OpportunityRow({o,onOpen,onPatch,listKey='list'}){
+function OpportunityRow({o,onOpen,onPatch,listKey='list',now,showGaps=false}){
+  const expired=expiredLead(o,now);
+  const gaps=showGaps?qualityGaps(o):[];
   return <div className="px-list-row opp-list-row">
     <button id={'opportunity-row-'+listKey+'-'+o.id} className="opp-list-open" onClick={e=>onOpen(o,e.currentTarget)}>
       <div className="px-list-title">{o.title}</div>
       <div className="px-list-sub">{o.org} · {o.opportunity_type||'Opportunity'}{o.location?' · '+o.location:''}</div>
-      <div className="px-task-meta"><Pill tone={audienceTone(o.audience)}>{o.audience}</Pill><Pill tone={fitTone(o.fit_status)}>{o.fit_status||'Needs assessment'}</Pill><Pill tone={stageTone(o.stage)}>{o.stage}</Pill>{o.deadline&&<Pill tone={overdue(o)?'danger':dueSoon(o)?'warning':'neutral'}>{relativeDate(o.deadline)}</Pill>}</div>
+      <div className="px-task-meta"><Pill tone={audienceTone(o.audience)}>{o.audience}</Pill><Pill tone={fitTone(o.fit_status)}>{o.fit_status||'Needs assessment'}</Pill><Pill tone={stageTone(o.stage)}>{o.stage}</Pill>{o.deadline&&<Pill tone={expired?'danger':dueSoon(o,now)?'warning':'neutral'}>{expired?'Expired · ':''}{deadlineLabel(o,now)}</Pill>}</div>
+      {showGaps&&<div className="opp-gap-labels">{gaps.map(key=><span key={key}>{QUALITY_FIELDS.find(([id])=>id===key)?.[1]}</span>)}</div>}
     </button>
     <div className="px-list-meta" style={{textAlign:'right'}}><strong>{score(o)}</strong><div>{Number(o.value_amount)>0?formatMoney(o.value_amount,o.currency||'USD'):'Value TBD'}</div></div>
-    {o.stage==='Discover'&&<Button variant="tonal" onClick={()=>onPatch(o.id,{stage:'Watching',saved:true,status:'Watching'})}>Watch</Button>}
+    {o.stage==='Discover'&&!expired&&<Button variant="tonal" onClick={()=>onPatch(o.id,{stage:'Watching',saved:true,status:'Watching'})}>Watch</Button>}
   </div>;
 }
 
@@ -37,6 +39,15 @@ export default function Opportunities({openAI,initialView='overview',initialOppo
   const [remote,setRemote]=useState({id:null,record:null,error:'',loading:false});
   const [saved,setSaved]=useState('');
   const [starting,setStarting]=useState(false);
+  const [now,setNow]=useState(()=>new Date());
+  const [qualityFilter,setQualityFilter]=useState('all');
+  useEffect(()=>{
+    const sync=()=>setNow(new Date());
+    const timer=setInterval(sync,30000);
+    window.addEventListener('focus',sync);
+    document.addEventListener('visibilitychange',sync);
+    return ()=>{clearInterval(timer);window.removeEventListener('focus',sync);document.removeEventListener('visibilitychange',sync);};
+  },[]);
   const opener=useRef(null);
   const backFocus=useRef(null);
 
@@ -84,14 +95,13 @@ export default function Opportunities({openAI,initialView='overview',initialOppo
       backFocus.current=null;
     }
   },[selected,view]);
-  const active=data.opportunities.filter(o=>!['Won','Lost','Closed'].includes(o.stage));
-  const discover=data.opportunities.filter(o=>o.stage==='Discover');
-  const urgent=active.filter(o=>overdue(o)||dueSoon(o)).sort((a,b)=>new Date(a.deadline)-new Date(b.deadline));
+  const {active,discover,expired,visible,due:urgent,quality}=useMemo(()=>opportunityStats(data.opportunities,now),[data.opportunities,now]);
   const highFit=active.filter(o=>Number(o.fit_score||0)>=4||Number(o.relevance_score||0)>=75).sort((a,b)=>Number(b.fit_score||0)-Number(a.fit_score||0));
-  const pipelineGroups=useMemo(()=>Object.fromEntries(STAGES.map(s=>[s,data.opportunities.filter(o=>o.stage===s)])),[data.opportunities]);
+  const pipelineGroups=useMemo(()=>Object.fromEntries(STAGES.map(s=>[s,visible.filter(o=>o.stage===s)])),[visible]);
+  const qualityRows=quality.filter(row=>qualityFilter==='all'||row.gaps.includes(qualityFilter)).sort((a,b)=>deadlineSort(a.record)-deadlineSort(b.record)||b.gaps.length-a.gaps.length);
 
   const openNew=()=>{opener.current=document.activeElement;setForm(EMPTY);setDrawer('new');};
-  const edit=o=>{opener.current=document.activeElement;setForm({...EMPTY,...o,opportunityType:o.opportunity_type||'Consultancy',valueAmount:o.value_amount||'',fitScore:o.fit_score||0,bidPosture:o.bid_posture||'Consider',sourceUrl:o.source_url||'',nextAction:o.next_action||'',watchProfileId:o.watch_profile_id||'',fitStatus:o.fit_status||'Needs assessment',eligibilityStatus:o.eligibility_status||'Needs verification',assessmentStatus:o.assessment_status||'Partial',assessmentConfidence:o.assessment_confidence||'Medium'});setDrawer(o.id);};
+  const edit=o=>{opener.current=document.activeElement;setForm({...EMPTY,...o,opportunityType:o.opportunity_type||'Consultancy',valueAmount:o.value_amount||'',fitScore:o.fit_score||0,bidPosture:o.bid_posture||'Consider',sourceUrl:o.source_url||'',nextAction:o.next_action||'',watchProfileId:o.watch_profile_id||'',fitStatus:o.fit_status||'Needs assessment',eligibilityStatus:o.eligibility_status||'Needs verification',assessmentStatus:o.assessment_status||'Partial',assessmentConfidence:o.assessment_confidence||'Medium',opportunitySummary:o.opportunity_summary||'',fitSummary:o.fit_summary||'',sourceContext:o.source_context||'',sourceChecked:false,assessmentRecorded:false});setDrawer(o.id);};
   const closeDrawer=()=>{setDrawer(null);setError('');requestAnimationFrame(()=>opener.current?.focus({preventScroll:true}));};
 
   const patch=async(id,updates)=>{
@@ -102,9 +112,11 @@ export default function Opportunities({openAI,initialView='overview',initialOppo
 
   const save=async()=>{
     if(!form.title.trim()||!form.org.trim()){setError('Enter a title and organisation.');return;}
+    if(form.sourceChecked&&(!validSourceUrl(form.sourceUrl)||!form.sourceContext.trim())){setError('Record a valid original source link and your verification notes before confirming the source check.');return;}
+    if(form.assessmentRecorded&&(!(Number(form.fitScore)>0)||form.eligibilityStatus==='Needs verification'||!form.fitSummary.trim())){setError('Record a fit score, eligibility result and assessment notes before confirming an assessment.');return;}
     setSaving(true);setError('');
     try{
-      const editable=['title','org','audience','opportunityType','stage','deadline','valueAmount','currency','fitScore','bidPosture','sourceUrl','location','nextAction','notes','watchProfileId','fitStatus','eligibilityStatus'];
+      const editable=['title','org','audience','opportunityType','stage','deadline','valueAmount','currency','fitScore','bidPosture','sourceUrl','location','nextAction','notes','watchProfileId','fitStatus','eligibilityStatus','opportunitySummary','fitSummary','sourceContext','sourceChecked','assessmentRecorded'];
       const payload=Object.fromEntries(editable.filter(key=>form[key]!==undefined).map(key=>[key,form[key]]));
       Object.assign(payload,{valueAmount:Number(form.valueAmount)||0,fitScore:Number(form.fitScore)||0,deadline:form.deadline||null});
       const url=drawer==='new'?'/api/opportunities':'/api/opportunities/'+encodeURIComponent(drawer);
@@ -122,7 +134,7 @@ export default function Opportunities({openAI,initialView='overview',initialOppo
   };
 
   const startProposal=async o=>{
-    if(starting)return;
+    if(starting||expiredLead(o,new Date()))return;
     setStarting(true);setError('');
     try{
       const r=await fetch('/api/opportunities/'+encodeURIComponent(o.id)+'/proposals',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({title:o.title+' — Proposal',client:o.org})});
@@ -157,19 +169,23 @@ export default function Opportunities({openAI,initialView='overview',initialOppo
   };
 
   const metrics=<div className="px-metrics">
-    <div className="px-metric"><div className="px-metric-value">{data.summary.active??active.length}</div><div className="px-metric-label">Active</div><div className="px-metric-helper">Across Jacob + Tuku-Tuku</div></div>
-    <div className="px-metric px-metric--warning"><div className="px-metric-value">{data.summary.due14??urgent.length}</div><div className="px-metric-label">Due / 14d</div><div className="px-metric-helper">Needs action discipline</div></div>
+    <div className="px-metric"><div className="px-metric-value">{active.length}</div><div className="px-metric-label">Active</div><div className="px-metric-helper">Across Jacob + Tuku-Tuku</div></div>
+    <div className="px-metric px-metric--warning"><div className="px-metric-value">{urgent.length}</div><div className="px-metric-label">Due / 14d</div><div className="px-metric-helper">Needs action discipline</div></div>
     <div className="px-metric"><div className="px-metric-value">{data.summary.submitted??0}</div><div className="px-metric-label">Submitted / decision</div><div className="px-metric-helper">Awaiting outcome</div></div>
     <div className="px-metric px-metric--success"><div className="px-metric-value">{data.summary.won??0}</div><div className="px-metric-label">Won</div><div className="px-metric-helper">Convert into delivery</div></div>
   </div>;
 
   const overview=<>{metrics}<div className="px-grid-2">
-    <Panel title="Needs attention" subtitle="Deadlines and active pursuits that require a concrete next move.">{loading?<LoadingRows count={5}/>:urgent.length===0?<EmptyState icon="target" title="No urgent opportunity deadlines" body="The active pursuit queue has no deadline inside the next 14 days."/>:<div className="px-list">{urgent.slice(0,10).map(o=><OpportunityRow listKey="urgent" key={o.id} o={o} onOpen={selectOpportunity} onPatch={patch}/>)}</div>}</Panel>
-    <Panel title="Best current fit" subtitle="High-fit opportunities across the active watch profiles.">{loading?<LoadingRows count={5}/>:highFit.length===0?<EmptyState icon="spark" title="No high-fit records yet" body="Radar and the watch profiles will surface qualified opportunities here."/>:<div className="px-list">{highFit.slice(0,10).map(o=><OpportunityRow listKey="fit" key={o.id} o={o} onOpen={selectOpportunity} onPatch={patch}/>)}</div>}</Panel>
-  </div></>;
+    <Panel title="Needs attention" subtitle="Unsubmitted opportunities due within 14 days. Expired leads move to the Expired tab.">{loading?<LoadingRows count={5}/>:urgent.length===0?<EmptyState icon="target" title="No urgent opportunity deadlines" body="The active pursuit queue has no deadline inside the next 14 days."/>:<div className="px-list">{urgent.slice(0,10).map(o=><OpportunityRow listKey="urgent" key={o.id} o={o} onOpen={selectOpportunity} onPatch={patch} now={now}/>)}</div>}</Panel>
+    <Panel title="Best current fit" subtitle="High-fit opportunities across the active watch profiles.">{loading?<LoadingRows count={5}/>:highFit.length===0?<EmptyState icon="spark" title="No high-fit records yet" body="Radar and the watch profiles will surface qualified opportunities here."/>:<div className="px-list">{highFit.slice(0,10).map(o=><OpportunityRow listKey="fit" key={o.id} o={o} onOpen={selectOpportunity} onPatch={patch} now={now}/>)}</div>}</Panel>
+  </div>
+    <Panel title="Opportunity data quality" subtitle="Resolve missing evidence and incomplete records before relying on recommendations." actions={<Button variant="secondary" onClick={()=>setView('quality')}>Review gaps</Button>}>
+      <div className="opp-quality-overview"><strong>{quality.length} of {active.length} active opportunities need review</strong><span>{expired.length} expired unsubmitted {expired.length===1?'lead':'leads'} retained for reference.</span></div>
+    </Panel>
+  </>;
 
   const discoverView=<div className="px-grid-2">
-    <Panel title="New discoveries" subtitle="Radar findings stay here until you decide to watch, pursue or dismiss them.">{loading?<LoadingRows count={7}/>:discover.length===0?<EmptyState icon="spark" title="No untriaged discoveries" body="All discovered opportunities have been triaged."/>:<div className="px-list">{discover.map(o=><OpportunityRow key={o.id} o={o} onOpen={selectOpportunity} onPatch={patch}/>)}</div>}</Panel>
+    <Panel title="New discoveries" subtitle="Radar findings stay here until you decide to watch, pursue or dismiss them.">{loading?<LoadingRows count={7}/>:discover.length===0?<EmptyState icon="spark" title="No untriaged discoveries" body="All discovered opportunities have been triaged."/>:<div className="px-list">{discover.map(o=><OpportunityRow key={o.id} o={o} onOpen={selectOpportunity} onPatch={patch} now={now}/>)}</div>}</Panel>
     <Panel title="Discovery sources" subtitle="Radar remains a discovery engine; JakeOS owns the opportunity after triage."><div className="px-list">{data.sources.map(s=><div className="px-list-row" key={s.id}><div className="px-list-main"><div className="px-list-title">{s.name}</div><div className="px-list-sub">{s.active?'Active':'Paused'} · last checked {s.last_checked?relativeDate(s.last_checked):'not yet'}</div></div><Pill tone={s.active?'success':'neutral'}>{s.type||'source'}</Pill></div>)}</div></Panel>
   </div>;
 
@@ -177,10 +193,10 @@ export default function Opportunities({openAI,initialView='overview',initialOppo
     const rows=pipelineGroups[stage]||[];
     return <section className="kanban-col" key={stage}>
       <div className="kanban-col-header"><Pill tone={stageTone(stage)}>{stage}</Pill><span className="kanban-count">{rows.length}</span></div>
-      <div className="kanban-items">{rows.length===0?<div className="px-empty" style={{padding:'20px 8px'}}><span className="px-kicker">No items</span></div>:rows.map(o=><article className={'kanban-card '+(overdue(o)?'kanban-card--overdue':dueSoon(o)?'kanban-card--due':'')} key={o.id} role="button" tabIndex={0} aria-label={`Open opportunity ${o.title}`} id={'opportunity-card-'+o.id} onClick={e=>selectOpportunity(o,e.currentTarget)} onKeyDown={e=>{if(e.target===e.currentTarget&&(e.key==='Enter'||e.key===' ')){e.preventDefault();selectOpportunity(o,e.currentTarget);}}}>
+      <div className="kanban-items">{rows.length===0?<div className="px-empty" style={{padding:'20px 8px'}}><span className="px-kicker">No items</span></div>:rows.map(o=><article className={'kanban-card '+(dueSoon(o,now)?'kanban-card--due':'')} key={o.id} role="button" tabIndex={0} aria-label={`Open opportunity ${o.title}`} id={'opportunity-card-'+o.id} onClick={e=>selectOpportunity(o,e.currentTarget)} onKeyDown={e=>{if(e.target===e.currentTarget&&(e.key==='Enter'||e.key===' ')){e.preventDefault();selectOpportunity(o,e.currentTarget);}}}>
         <div className="kanban-card-org">{o.org}</div><div className="kanban-card-name">{o.title}</div>
         <div className="px-task-meta"><Pill tone={audienceTone(o.audience)}>{o.audience}</Pill><span>{score(o)}</span></div>
-        {o.deadline&&<div className="kanban-card-deadline">{relativeDate(o.deadline)}</div>}
+        {o.deadline&&<div className="kanban-card-deadline">{deadlineLabel(o,now)}</div>}
         {o.next_action&&<div className="kanban-card-notes">{o.next_action}</div>}
         <div className="px-between" style={{marginTop:10}}><Pill>{o.opportunity_type}</Pill>{!['Won','Lost'].includes(stage)&&<Button variant="ghost" onClick={e=>{e.stopPropagation();const i=STAGES.indexOf(stage);patch(o.id,{stage:STAGES[Math.min(i+1,STAGES.length-1)]});}}>Advance</Button>}</div>
       </article>)}</div>
@@ -189,22 +205,40 @@ export default function Opportunities({openAI,initialView='overview',initialOppo
 
   const applicationsView=<div className="px-grid-2">
     <Panel title="Application workspace" subtitle="Proposal and application artifacts are attached to the opportunity, not kept as a second pipeline.">{data.proposals.length===0?<EmptyState icon="document" title="No linked applications yet" body="Open a pursuit and start a proposal; it will stay linked to the opportunity lifecycle."/>:<div className="px-list">{data.proposals.map(p=><button className="px-list-row" key={p.id} style={{width:'100%',textAlign:'left',cursor:'pointer'}} onClick={()=>setProposal(p)}><div className="px-list-main"><div className="px-list-title">{p.title}</div><div className="px-list-sub">{p.opportunity_org||p.client||'No organisation'} · {p.opportunity_title||'Standalone proposal'}</div></div><Pill tone={p.status==='Accepted'?'success':p.status==='Sent'?'info':p.status==='Rejected'?'danger':'neutral'}>{p.status}</Pill></button>)}</div>}</Panel>
-    <Panel title="Pursuits needing an application" subtitle="Qualified opportunities with no linked proposal yet."><div className="px-list">{data.opportunities.filter(o=>['Pursuing','Drafting','Submitted','Decision'].includes(o.stage)&&Number(o.proposal_count||0)===0).slice(0,20).map(o=><div className="px-list-row" key={o.id}><button className="opp-list-open" id={'opportunity-application-'+o.id} onClick={e=>selectOpportunity(o,e.currentTarget)}><div className="px-list-title">{o.title}</div><div className="px-list-sub">{o.org} · {o.stage}</div></button><Button variant="tonal" disabled={starting} onClick={()=>startProposal(o)}>Start proposal</Button></div>)}</div></Panel>
+    <Panel title="Pursuits needing an application" subtitle="Qualified opportunities with no linked proposal yet."><div className="px-list">{visible.filter(o=>['Pursuing','Drafting','Submitted','Decision'].includes(o.stage)&&Number(o.proposal_count||0)===0).slice(0,20).map(o=><div className="px-list-row" key={o.id}><button className="opp-list-open" id={'opportunity-application-'+o.id} onClick={e=>selectOpportunity(o,e.currentTarget)}><div className="px-list-title">{o.title}</div><div className="px-list-sub">{o.org} · {o.stage}</div></button><Button variant="tonal" disabled={starting} onClick={()=>startProposal(o)}>Start proposal</Button></div>)}</div></Panel>
   </div>;
 
-  const watchesView=<div className="px-stack">{data.watches.map(w=><Panel key={w.id} title={w.name} subtitle={w.description} actions={<div className="px-row"><Pill tone={audienceTone(w.audience)}>{w.audience}</Pill><Pill tone={w.active?'success':'neutral'}>{w.active?'Active':'Paused'}</Pill></div>}>
-    <div className="px-between" style={{marginBottom:12}}><div className="px-kicker">{w.cadence} · {w.active_count||0} active · {w.opportunity_count||0} tracked</div></div>
-    <div className="px-list">{data.opportunities.filter(o=>o.watch_profile_id===w.id&&o.stage!=='Closed').slice(0,40).map(o=><OpportunityRow key={o.id} o={o} onOpen={selectOpportunity} onPatch={patch}/>)}</div>
-  </Panel>)}</div>;
+  const watchesView=<div className="px-stack">{data.watches.map(w=>{
+    const watched=data.opportunities.filter(o=>String(o.watch_profile_id)===String(w.id));
+    const shown=watched.filter(o=>!expiredLead(o,now));
+    const live=shown.filter(o=>activeOpportunity(o,now)).length;
+    return <Panel key={w.id} title={w.name} subtitle={w.description} actions={<div className="px-row"><Pill tone={audienceTone(w.audience)}>{w.audience}</Pill><Pill tone={w.active?'success':'neutral'}>{w.active?'Active':'Paused'}</Pill></div>}>
+    <div className="px-between" style={{marginBottom:12}}><div className="px-kicker">{w.cadence} · {live} active · {shown.length} tracked{watched.length>shown.length?' · '+(watched.length-shown.length)+' expired':''}</div></div>
+    <div className="px-list">{shown.filter(o=>o.stage!=='Closed').slice(0,40).map(o=><OpportunityRow key={o.id} o={o} onOpen={selectOpportunity} onPatch={patch} now={now}/>)}</div>
+  </Panel>;})}</div>;
+
+  const expiredView=<Panel title="Expired opportunities" subtitle="Unsubmitted leads whose deadlines have passed. Nothing is deleted. Open a record to review its original source, correct the deadline or archive it.">
+    {loading?<LoadingRows count={5}/>:expired.length===0?<EmptyState icon="target" title="No expired leads" body="Submitted, decision and historical records remain in their existing stages."/>:<div className="px-list">{[...expired].sort((a,b)=>deadlineSort(b)-deadlineSort(a)).map(o=><OpportunityRow key={o.id} listKey="expired" o={o} onOpen={selectOpportunity} onPatch={patch} now={now}/>)}</div>}
+  </Panel>;
+  const qualityView=<Panel title="Data quality" subtitle="Review active records with missing or incomplete evidence. A recorded score or source link does not establish eligibility or source verification.">
+    <div className="opp-quality-controls">
+      <div className="px-field"><label htmlFor="opp-quality-filter">Filter by issue</label><select id="opp-quality-filter" value={qualityFilter} onChange={e=>setQualityFilter(e.target.value)}>
+        <option value="all">All issues ({quality.length})</option>
+        {QUALITY_FIELDS.map(([key,label])=><option key={key} value={key}>{label} ({quality.filter(row=>row.gaps.includes(key)).length})</option>)}
+      </select></div>
+      <p role="status" aria-live="polite">{qualityRows.length} {qualityRows.length===1?'record':'records'} requiring review</p>
+    </div>
+    {loading?<LoadingRows count={5}/>:qualityRows.length===0?<EmptyState title="No matching data gaps" body="Choose another issue to continue the review."/>:<div className="px-list">{qualityRows.map(({record:o})=><OpportunityRow key={o.id} listKey="quality" o={o} onOpen={selectOpportunity} onPatch={patch} now={now} showGaps/>)}</div>}
+  </Panel>;
 
   return <div className="module opp-module">
     <div className="opp-module-content">{selected?<>{error&&<StateBanner tone="danger" title="Opportunity workspace needs attention">{error}</StateBanner>}
-      {current?<OpportunityDetail record={current} proposals={data.proposals} watches={data.watches} onBack={backToList} onEdit={()=>edit(current)} onStartProposal={startProposal} onOpenProposal={setProposal} starting={starting} saved={saved} fitTone={fitTone} audienceTone={audienceTone} stageTone={stageTone} score={score}/>:<div className="opp-detail"><Button variant="ghost" icon="back" onClick={backToList}>Back to opportunities</Button>{error||remote.id===selected&&remote.error?<EmptyState title="Opportunity unavailable" body={error||remote.error} action={<Button onClick={load}>Retry</Button>}/>:<div role="status"><LoadingRows count={4}/><p>Loading opportunity…</p></div>}</div>}
+      {current?<OpportunityDetail record={current} proposals={data.proposals} watches={data.watches} onBack={backToList} onEdit={()=>edit(current)} onStartProposal={startProposal} onOpenProposal={setProposal} starting={starting} saved={saved} fitTone={fitTone} audienceTone={audienceTone} stageTone={stageTone} score={score} expired={expiredLead(current,now)}/>:<div className="opp-detail"><Button variant="ghost" icon="back" onClick={backToList}>Back to opportunities</Button>{error||remote.id===selected&&remote.error?<EmptyState title="Opportunity unavailable" body={error||remote.error} action={<Button onClick={load}>Retry</Button>}/>:<div role="status"><LoadingRows count={4}/><p>Loading opportunity…</p></div>}</div>}
     </>:<>
     <PageHeader title="Opportunities" subtitle="Review and manage discoveries, active pursuits and applications." actions={<><Button variant="secondary" icon="spark" onClick={()=>openAI?.('Opportunity workspace: '+active.length+' active, '+urgent.length+' urgent, '+highFit.length+' high-fit. Tell me the three highest-leverage actions.')}>Review</Button><Button icon="plus" onClick={openNew}>Add opportunity</Button></>}/>
     {error&&<StateBanner tone="danger" title="Opportunity workspace needs attention">{error}</StateBanner>}
     <div className="filter-bar" >{VIEWS.map(([id,label])=><button key={id} className={'filter-btn '+(view===id?'filter-btn--active':'')} aria-pressed={view===id} onClick={()=>setView(id)}>{label}</button>)}</div>
-    {view==='overview'?overview:view==='discover'?discoverView:view==='pipeline'?pipelineView:view==='applications'?applicationsView:watchesView}</>}</div>
+    {view==='overview'?overview:view==='discover'?discoverView:view==='pipeline'?pipelineView:view==='applications'?applicationsView:view==='watches'?watchesView:view==='expired'?expiredView:qualityView}</>}</div>
 
     {drawer&&<div className="px-drawer" onMouseDown={e=>e.target===e.currentTarget&&closeDrawer()}><div className="px-drawer-card opp-editor" role="dialog" aria-modal="true" aria-labelledby="opp-editor-title">
       <header className="opp-editor-heading"><h2 id="opp-editor-title">{drawer==='new'?'Add opportunity':'Edit opportunity'}</h2><button className="px-icon-button" aria-label="Close" onClick={closeDrawer}>×</button></header>
@@ -217,7 +251,12 @@ export default function Opportunities({openAI,initialView='overview',initialOppo
         <div className="px-form-grid"><div className="px-field"><label>Eligibility status</label><select value={form.eligibilityStatus||'Needs verification'} onChange={e=>setForm(f=>({...f,eligibilityStatus:e.target.value}))}>{['Needs verification','Eligible','Likely eligible','Conditional','Not eligible'].map(x=><option key={x}>{x}</option>)}</select></div><div className="px-field"><label>Bid / application posture</label><select value={form.bidPosture||'Consider'} onChange={e=>setForm(f=>({...f,bidPosture:e.target.value}))}>{POSTURES.map(x=><option key={x}>{x}</option>)}</select></div></div>
         <div className="px-form-grid"><div className="px-field"><label>Value</label><input type="number" min="0" value={form.valueAmount||''} onChange={e=>setForm(f=>({...f,valueAmount:e.target.value}))}/></div><div className="px-field"><label>Currency</label><select value={form.currency||'USD'} onChange={e=>setForm(f=>({...f,currency:e.target.value}))}>{['USD','UGX','EUR','GBP','KES'].map(x=><option key={x}>{x}</option>)}</select></div></div>
         <div className="px-field"><label>Watch profile</label><select value={form.watchProfileId||''} onChange={e=>setForm(f=>({...f,watchProfileId:e.target.value}))}><option value="">None / manual</option>{data.watches.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></div>
-        <div className="px-field"><label>Source URL</label><input value={form.sourceUrl||''} onChange={e=>setForm(f=>({...f,sourceUrl:e.target.value}))}/></div>
+        <div className="px-field"><label>Source URL</label><input value={form.sourceUrl||''} onChange={e=>setForm(f=>({...f,sourceUrl:e.target.value,sourceChecked:false}))}/></div>
+        <div className="px-field"><label>Opportunity summary</label><textarea value={form.opportunitySummary||''} onChange={e=>setForm(f=>({...f,opportunitySummary:e.target.value}))}/></div>
+        <div className="px-field"><label>Source verification notes</label><textarea value={form.sourceContext||''} placeholder="What did you check in the original notice?" onChange={e=>setForm(f=>({...f,sourceContext:e.target.value,sourceChecked:false}))}/></div>
+        <label className="opp-review-check"><input type="checkbox" checked={!!form.sourceChecked} onChange={e=>setForm(f=>({...f,sourceChecked:e.target.checked}))}/>I checked the original source and recorded the evidence.</label>
+        <div className="px-field"><label>Fit and eligibility assessment notes</label><textarea value={form.fitSummary||''} placeholder="What evidence supports your score and eligibility result?" onChange={e=>setForm(f=>({...f,fitSummary:e.target.value,assessmentRecorded:false}))}/></div>
+        <label className="opp-review-check"><input type="checkbox" checked={!!form.assessmentRecorded} onChange={e=>setForm(f=>({...f,assessmentRecorded:e.target.checked}))}/>I assessed the fit and eligibility using the recorded evidence.</label>
         <div className="px-field"><label>Location</label><input value={form.location||''} onChange={e=>setForm(f=>({...f,location:e.target.value}))}/></div>
         <div className="px-field"><label>Next action</label><textarea value={form.nextAction||''} onChange={e=>setForm(f=>({...f,nextAction:e.target.value}))}/></div>
         <div className="px-field"><label>Notes / evidence</label><textarea style={{minHeight:140}} value={form.notes||''} onChange={e=>setForm(f=>({...f,notes:e.target.value}))}/></div>

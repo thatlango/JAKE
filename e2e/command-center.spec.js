@@ -115,7 +115,7 @@ test('Executive home is organized around decisions, market movement and verified
   await page.goto('/');
 
   await expect(page.getByRole('heading', { name: 'Executive', exact: true })).toBeVisible();
-  await expect(page.getByText('Know what to do now. Make the decisions only you can make. Move work to market and closure.')).toBeVisible();
+  await expect(page.getByText('Review deadlines, choose today’s work and check agent results.')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Do now', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Up next', exact: true })).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Operating pulse', exact: true })).toBeVisible();

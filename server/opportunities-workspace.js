@@ -1,6 +1,7 @@
 'use strict';
 const express=require('express');
 const db=require('./db');
+const { opportunityStats, activeOpportunity, expiredLead, qualityGaps, validSourceUrl }=require('./opportunity-state');
 
 const router=express.Router();
 const text=(v,max=2000)=>String(v??'').trim().slice(0,max);
@@ -12,6 +13,29 @@ const TYPES=new Set(['Opportunity','Role','Consultancy','Tender','Grant','RFP','
 const cleanStage=(v,f='Discover')=>STAGES.has(text(v,40))?text(v,40):f;
 const cleanAudience=(v,f='Both')=>AUDIENCES.has(text(v,40))?text(v,40):f;
 const cleanType=(v,f='Opportunity')=>TYPES.has(text(v,80))?text(v,80):(text(v,80)||f);
+
+async function watchCounts(now){
+  // Keep total historical count, but report live counts from exactly the same expiry policy.
+  const rows=(await db.query("SELECT w.*,COUNT(o.id)::int AS opportunity_count,COALESCE(jsonb_agg(jsonb_build_object('stage',o.stage,'deadline',o.deadline,'submitted_at',o.submitted_at,'decision_at',o.decision_at)) FILTER (WHERE o.id IS NOT NULL),'[]'::jsonb) AS opportunity_states FROM opportunity_watch_profiles w LEFT JOIN opportunities o ON o.watch_profile_id=w.id GROUP BY w.id ORDER BY w.active DESC,w.name")).rows;
+  return rows.map(({opportunity_states,...w})=>{
+    const states=Array.isArray(opportunity_states)?opportunity_states:[];
+    const expired_count=states.filter(o=>expiredLead(o,now)).length;
+    return {...w,active_count:states.filter(o=>activeOpportunity(o,now)).length,visible_count:states.length-expired_count,expired_count};
+  });
+}
+function reviewError(record,body){
+  if(bool(body.sourceChecked)&&(!validSourceUrl(record.source_url)||!text(record.source_context,30000)))return 'Source verification requires a valid original source URL and verification notes.';
+  if(bool(body.assessmentRecorded)&&(!(Number(record.fit_score)>0&&Number(record.fit_score)<=5)||!text(record.fit_summary,8000)||!['Eligible','Likely eligible','Conditional','Not eligible'].includes(record.eligibility_status)))return 'Assessment requires a fit score, eligibility result and assessment notes.';
+  return '';
+}
+function applyReview(record,body,now){
+  if(bool(body.sourceChecked))record.source_verified_at=now;
+  if(bool(body.assessmentRecorded)){
+    record.assessed_at=now;
+    // Conditional / likely eligibility is explicitly not a verified outcome.
+    record.assessment_status=['Eligible','Not eligible'].includes(record.eligibility_status)?'Verified':'Partial';
+  }
+}
 
 router.get('/',async(req,res)=>{
   const values=[],clauses=[];
@@ -27,40 +51,41 @@ router.get('/',async(req,res)=>{
     where,
     'GROUP BY o.id',
     "ORDER BY CASE o.stage WHEN 'Pursuing' THEN 0 WHEN 'Drafting' THEN 1 WHEN 'Submitted' THEN 2 WHEN 'Decision' THEN 3 WHEN 'Qualifying' THEN 4 WHEN 'Watching' THEN 5 WHEN 'Discover' THEN 6 WHEN 'Won' THEN 7 WHEN 'Lost' THEN 8 ELSE 9 END,",
-    "CASE WHEN o.deadline ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN o.deadline::date ELSE NULL END NULLS LAST,",
+    "CASE WHEN o.deadline ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' THEN LEFT(o.deadline,10) ELSE NULL END NULLS LAST,",
     'o.fit_score DESC,o.relevance_score DESC,o.updated_at DESC LIMIT $'+values.length
   ].join(' ');
   const opportunities=(await db.query(sql,values)).rows;
+  const now=new Date();
   const [watches,proposals,sources]=await Promise.all([
-    db.query("SELECT w.*,COUNT(o.id)::int AS opportunity_count,COUNT(o.id) FILTER(WHERE o.stage NOT IN('Won','Lost','Closed'))::int AS active_count FROM opportunity_watch_profiles w LEFT JOIN opportunities o ON o.watch_profile_id=w.id GROUP BY w.id ORDER BY w.active DESC,w.name"),
+    watchCounts(now),
     db.query("SELECT p.*,o.title AS opportunity_title,o.org AS opportunity_org,o.stage AS opportunity_stage FROM proposals p LEFT JOIN opportunities o ON o.id=p.opportunity_id ORDER BY p.updated_at DESC LIMIT 500"),
     db.query("SELECT * FROM opportunity_sources ORDER BY name")
   ]);
-  const active=opportunities.filter(o=>!['Won','Lost','Closed'].includes(o.stage));
-  const due14=active.filter(o=>o.deadline&&/^\d{4}-\d{2}-\d{2}/.test(o.deadline)&&new Date(o.deadline)<=new Date(Date.now()+14*86400000));
+  const {active,expired,discover,due:due14,quality}=opportunityStats(opportunities,now);
   res.json({
     opportunities,
-    watches:watches.rows,
+    watches,
     proposals:proposals.rows,
     sources:sources.rows,
     summary:{
       total:opportunities.length,
       active:active.length,
-      discover:opportunities.filter(o=>o.stage==='Discover').length,
-      pursuing:opportunities.filter(o=>['Qualifying','Pursuing','Drafting'].includes(o.stage)).length,
+      discover:discover.length,
+      pursuing:active.filter(o=>['Qualifying','Pursuing','Drafting'].includes(o.stage)).length,
+      expired:expired.length,
+      needs_quality_review:quality.length,
       submitted:opportunities.filter(o=>['Submitted','Decision'].includes(o.stage)).length,
       won:opportunities.filter(o=>o.stage==='Won').length,
       due14:due14.length,
       active_value_usd:active.filter(o=>(o.currency||'USD')==='USD').reduce((s,o)=>s+Number(o.value_amount||0),0),
       fully_assessed:opportunities.filter(o=>o.assessment_status==='Verified').length,
-      needs_verification:active.filter(o=>o.eligibility_status==='Needs verification'||o.assessment_status!=='Verified').length
+      needs_verification:active.filter(o=>qualityGaps(o).some(gap=>['verification','eligibility','assessment'].includes(gap))).length
     }
   });
 });
 
 router.get('/watches',async(_,res)=>{
-  const rows=(await db.query("SELECT w.*,COUNT(o.id)::int AS opportunity_count,COUNT(o.id) FILTER(WHERE o.stage NOT IN('Won','Lost','Closed'))::int AS active_count FROM opportunity_watch_profiles w LEFT JOIN opportunities o ON o.watch_profile_id=w.id GROUP BY w.id ORDER BY w.active DESC,w.name")).rows;
-  res.json({watches:rows});
+  res.json({watches:await watchCounts(new Date())});
 });
 
 router.get('/:id',async(req,res)=>{
@@ -72,7 +97,7 @@ router.get('/:id',async(req,res)=>{
 router.post('/',async(req,res)=>{
   const title=text(req.body.title,500),org=text(req.body.org,500);
   if(!title||!org)return res.status(422).json({error:'Title and organisation are required'});
-  const row=await db.insert('opportunities',{
+  const record={
     id:text(req.body.id,120)||makeId('opp'),title,org,
     source:text(req.body.source,200)||'JakeOS',
     source_url:text(req.body.source_url||req.body.sourceUrl,2000),
@@ -119,11 +144,15 @@ router.post('/',async(req,res)=>{
     duration:text(req.body.duration,300),
     compensation:text(req.body.compensation,500),
     source_verified_at:req.body.source_verified_at||req.body.sourceVerifiedAt||null,
-    assessed_at:req.body.assessed_at||req.body.assessedAt||new Date().toISOString(),
+    assessed_at:req.body.assessed_at||req.body.assessedAt||null,
     checklist:Array.isArray(req.body.checklist)?req.body.checklist.slice(0,100):[],
     watch_profile_id:text(req.body.watch_profile_id||req.body.watchProfileId,120)||null,
     updated_at:new Date().toISOString()
-  },false);
+  };
+  const validation=reviewError(record,req.body);
+  if(validation)return res.status(422).json({error:validation});
+  applyReview(record,req.body,record.updated_at);
+  const row=await db.insert('opportunities',record,false);
   res.status(201).json({opportunity:row});
 });
 
@@ -140,6 +169,7 @@ router.patch('/proposals/:proposalId',async(req,res)=>{
 router.post('/:id/proposals',async(req,res)=>{
   const opportunity=await db.get('opportunities',{eq:{id:text(req.params.id,120)}});
   if(!opportunity)return res.status(404).json({error:'Opportunity not found'});
+  if(expiredLead(opportunity,new Date()))return res.status(409).json({error:'The unsubmitted opportunity is expired. Review and correct the original deadline before starting a new proposal.'});
   const row=await db.insert('proposals',{
     id:text(req.body.id,120)||makeId('proposal'),
     title:text(req.body.title,500)||opportunity.title+' — Proposal',
@@ -176,7 +206,7 @@ router.patch('/:id',async(req,res)=>{
   if(req.body.winningStrategy!==undefined)data.winning_strategy=text(req.body.winningStrategy,10000);
   if(req.body.startWindow!==undefined)data.start_window=text(req.body.startWindow,300);
   if(req.body.source_verified_at!==undefined||req.body.sourceVerifiedAt!==undefined)data.source_verified_at=(req.body.source_verified_at??req.body.sourceVerifiedAt)||null;
-  if(req.body.assessed_at!==undefined||req.body.assessedAt!==undefined)data.assessed_at=(req.body.assessed_at??req.body.assessedAt)||new Date().toISOString();
+  if(req.body.assessed_at!==undefined||req.body.assessedAt!==undefined)data.assessed_at=(req.body.assessed_at??req.body.assessedAt)||null;
   if(req.body.stage!==undefined)data.stage=cleanStage(req.body.stage,opportunity.stage);
   if(req.body.audience!==undefined)data.audience=cleanAudience(req.body.audience,opportunity.audience);
   if(req.body.opportunity_type!==undefined||req.body.opportunityType!==undefined)data.opportunity_type=cleanType(req.body.opportunity_type??req.body.opportunityType,opportunity.opportunity_type);
@@ -191,6 +221,18 @@ router.patch('/:id',async(req,res)=>{
   for(const [snake,camel] of arrays){const value=req.body[snake]??req.body[camel];if(Array.isArray(value))data[snake]=value.slice(0,100);}
   if(req.body.submitted_at!==undefined||req.body.submittedAt!==undefined)data.submitted_at=(req.body.submitted_at??req.body.submittedAt)||null;
   if(req.body.decision_at!==undefined||req.body.decisionAt!==undefined)data.decision_at=(req.body.decision_at??req.body.decisionAt)||null;
+  if(data.source_url!==undefined&&data.source_url!==opportunity.source_url&&data.source_verified_at===undefined)data.source_verified_at=null;
+  // If substantive assessment evidence changes without a new assessment assertion,
+  // invalidate the earlier timestamp instead of leaving a misleading verification.
+  if(['fit_score','eligibility_status','fit_summary','fit_status','relevance_score'].some(key=>data[key]!==undefined&&String(data[key]??'')!==String(opportunity[key]??''))&&!bool(req.body.assessmentRecorded)&&data.assessed_at===undefined&&data.assessment_status===undefined){
+    data.assessed_at=null;data.assessment_status='Partial';
+  }
+  const merged={...opportunity,...data};
+  const validation=reviewError(merged,req.body);
+  if(validation)return res.status(422).json({error:validation});
+  applyReview(merged,req.body,data.updated_at);
+  if(bool(req.body.sourceChecked))data.source_verified_at=merged.source_verified_at;
+  if(bool(req.body.assessmentRecorded)){data.assessed_at=merged.assessed_at;data.assessment_status=merged.assessment_status;}
   await db.update('opportunities',opportunity.id,data);
   res.json({opportunity:await db.get('opportunities',{eq:{id:opportunity.id}})});
 });

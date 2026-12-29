@@ -20,7 +20,7 @@ jobs:
       - name: Install Chromium
         run: npx playwright install --with-deps chromium
       - name: Run dashboard contract E2E
-        run: npx playwright test e2e/command-center.spec.js e2e/ux-consolidation.spec.js e2e/operations-pipeline.spec.js e2e/opportunity-detail.spec.js
+        run: npx playwright test e2e/command-center.spec.js e2e/ux-consolidation.spec.js e2e/operations-pipeline.spec.js e2e/opportunity-detail.spec.js e2e/opportunity-expiry-quality.spec.js e2e/record-details.spec.js
       - name: Upload UI evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -83,6 +83,8 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:3100/health
+      - name: Run funding application API contract
+        run: FUNDING_QA_DISPOSABLE=1 FUNDING_QA_TOKEN="$JAKEOS_TEST_AUTH_TOKEN" node test/funding-applications-api.qa.js
       - name: Run real Agent OS to JakeOS browser flow
         run: npx playwright test e2e/full-stack-agents.spec.js --project=desktop-chromium --workers=1
       - name: Show server log on failure

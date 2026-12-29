@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
 import { Button, Panel, Pill, formatMoney } from '../components/ProductUI';
+import { qualityGaps, QUALITY_FIELDS, validSourceUrl } from './opportunity-state.mjs';
 
 const displayDate=value=>{
   if(!value)return 'Not recorded';
@@ -8,9 +9,7 @@ const displayDate=value=>{
 };
 const recorded=value=>String(value??'').trim();
 const items=value=>Array.isArray(value)?value.filter(x=>x!=null&&x!==''):[];
-export const safeSourceUrl=value=>{
-  try{const url=new URL(value);return ['http:','https:'].includes(url.protocol)?url.href:null;}catch{return null;}
-};
+export const safeSourceUrl=validSourceUrl;
 function Copy({value,empty='Not recorded yet.'}){
   return <p className={'opp-copy'+(!recorded(value)?' opp-muted':'')}>{recorded(value)||empty}</p>;
 }
@@ -20,10 +19,11 @@ function List({value,empty='Not recorded yet.'}){
 }
 function Fact({label,value}){return <div><dt>{label}</dt><dd>{value||'Not recorded'}</dd></div>;}
 function Section({title,children}){return <section className="opp-section"><h3>{title}</h3>{children}</section>;}
-export default function OpportunityDetail({record:o,proposals,watches,onBack,onEdit,onStartProposal,onOpenProposal,starting,saved,fitTone,stageTone,audienceTone,score}){
+export default function OpportunityDetail({record:o,proposals,watches,onBack,onEdit,onStartProposal,onOpenProposal,starting,saved,fitTone,stageTone,audienceTone,score,expired=false}){
   const titleRef=useRef(null);
   useEffect(()=>{titleRef.current?.focus({preventScroll:true});},[o.id]);
   const source=safeSourceUrl(o.source_url);
+  const gaps=qualityGaps(o);
   const linked=proposals.filter(p=>String(p.opportunity_id)===String(o.id));
   const watch=watches.find(w=>String(w.id)===String(o.watch_profile_id));
   return <div className="opp-detail">
@@ -34,17 +34,20 @@ export default function OpportunityDetail({record:o,proposals,watches,onBack,onE
         <h1 ref={titleRef} tabIndex={-1}>{o.title}</h1>
         <div className="opp-status">
           <Pill tone={stageTone(o.stage)}>{o.stage||'Stage not set'}</Pill>
+          {expired&&<Pill tone="danger">Expired</Pill>}
           <Pill tone={audienceTone(o.audience)}>{o.audience||'Audience not set'}</Pill>
           <Pill tone={fitTone(o.fit_status)}>{o.fit_status||'Needs assessment'}</Pill>
         </div>
       </div>
       <div className="opp-actions">
-        <Button variant="secondary" onClick={onEdit}>Edit opportunity</Button>
+        <Button variant="secondary" onClick={onEdit}>{expired?'Review deadline / edit':'Edit opportunity'}</Button>
         {source&&<a className="px-btn px-btn--secondary" href={source} target="_blank" rel="noopener noreferrer">Open source</a>}
-        <Button icon="document" disabled={starting} onClick={()=>linked.length?onOpenProposal(linked[0]):onStartProposal(o)}>{linked.length?'Open proposal':starting?'Creating…':'Start proposal'}</Button>
+        <Button icon="document" disabled={starting||expired&&!linked.length} onClick={()=>linked.length?onOpenProposal(linked[0]):onStartProposal(o)}>{linked.length?'Open proposal':starting?'Creating…':'Start proposal'}</Button>
+        <a className="px-btn px-btn--secondary" href={'/?module=funding-applications&id='+encodeURIComponent(o.id)}>Track application</a>
       </div>
     </header>
     {saved&&<div role="status" className="opp-save-status">{saved}</div>}
+    {expired&&<div className="opp-expired-notice"><strong>This unsubmitted lead is expired.</strong> It remains available for reference. If the original source confirms a corrected deadline, edit the deadline to return it to the active workspace. Submitted applications and outcomes remain unchanged.</div>}
     <dl className="opp-facts opp-top-facts">
       <Fact label="Deadline" value={displayDate(o.deadline)}/>
       <Fact label="Value / compensation" value={Number(o.value_amount)>0?formatMoney(o.value_amount,o.currency||'USD'):o.compensation||o.budget}/>
@@ -76,6 +79,10 @@ export default function OpportunityDetail({record:o,proposals,watches,onBack,onE
         <Panel title="Notes and evidence"><Copy value={o.notes}/></Panel>
       </div>
       <aside className="opp-reading">
+        <Panel title="Data quality">
+          {gaps.length?<ul className="opp-detail-list opp-quality-detail">{gaps.map(key=><li key={key}>{QUALITY_FIELDS.find(([id])=>id===key)?.[1]}</li>)}</ul>:<p className="opp-copy">All required fields are recorded. Review the original source before relying on them.</p>}
+          {!!gaps.length&&<Button variant="secondary" onClick={onEdit}>Review missing information</Button>}
+        </Panel>
         <Panel title="Next action">
           <div className="opp-status"><Pill tone={o.bid_posture==='No-Bid'?'danger':'brand'}>{o.bid_posture||'Decision pending'}</Pill></div>
           <Copy value={o.next_action} empty="No next action has been recorded."/>

@@ -1,0 +1,11 @@
+.record-open { cursor:pointer; min-width:0; overflow-wrap:anywhere; }
+.record-open:focus-visible { outline:2px solid var(--px-brand); outline-offset:2px; }
+.record-details { min-width:0; overflow-wrap:anywhere; }
+.record-details dl { display:grid; grid-template-columns:minmax(7rem,1fr) minmax(0,2fr); gap:.75rem 1rem; margin:0; }
+.record-details dt { color:var(--px-muted); font-size:.875rem; font-weight:600; }
+.record-details dd { margin:0; white-space:pre-wrap; min-width:0; font-size:1rem; line-height:1.5; }
+.record-details h3 { margin:0; font-size:1rem; }
+.record-details p { margin:0; line-height:1.5; white-space:pre-wrap; }
+.record-open-title { border:0; color:inherit; padding:0; background:none; text-align:left; font:inherit; cursor:pointer; min-height:44px; width:100%; overflow-wrap:anywhere; }
+.record-open-title:focus-visible { outline:2px solid var(--px-brand); outline-offset:2px; }
+@media(max-width:480px){ .record-details dl { grid-template-columns:1fr; gap:.25rem; } .record-details dd { margin-bottom:.75rem; } .record-open-title { min-height:48px; } }

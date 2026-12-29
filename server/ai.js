@@ -18,13 +18,13 @@ function integrationKey(){
 }
 function status(){return{enabled:enabled(),provider:'tuku-core',model:model(),private:true,scope:'estate'};}
 
-async function ollamaChat({messages,systemPrompt='',temperature=0.2,maxTokens=1000,json=false,timeoutMs=60000}){
+async function ollamaChat({messages,capability='analyze',systemPrompt='',temperature=0.2,maxTokens=1000,json=false,timeoutMs=60000}){
   if(!enabled())throw Object.assign(new Error('Jake AI is disabled'),{status:503});
   const safeMessages=(Array.isArray(messages)?messages:[]).slice(-16).map(message=>({role:message?.role==='assistant'?'assistant':'user',content:clean(message?.content,32000)})).filter(message=>message.content);
   if(!safeMessages.length)throw Object.assign(new Error('At least one message is required'),{status:422});
   const latestUser=[...safeMessages].reverse().find(message=>message.role==='user')?.content||'';
   const instruction=[clean(systemPrompt,4500)||'You are Jake, the private AI inside JakeOS.',`Latest user request: ${clean(latestUser,3000)}`,json?'Return valid JSON only.':'Respond directly and usefully.'].join(String.fromCharCode(10,10)).slice(0,7900);
-  const response=await fetch(`${coreUrl()}/api/v1/integrations/ai/assist`,{method:'POST',headers:{'Content-Type':'application/json','X-Tuku-Product-Code':'jakeos','X-Tuku-Integration-Key':integrationKey()},body:JSON.stringify({capability:'analyze',instruction,context:{conversation:safeMessages,responseFormat:json?'json':'text',caller:'jakeos'},temperature:Number(temperature)||0.2,mode:'interactive',maxOutputTokens:Math.max(64,Math.min(2048,Number(maxTokens)||1000))}),signal:AbortSignal.timeout(Math.max(5000,Math.min(120000,Number(timeoutMs)||60000)))}).catch(error=>{throw Object.assign(new Error(`Tuku Core AI is unavailable: ${error.message}`),{status:503});});
+  const response=await fetch(`${coreUrl()}/api/v1/integrations/ai/assist`,{method:'POST',headers:{'Content-Type':'application/json','X-Tuku-Product-Code':'jakeos','X-Tuku-Integration-Key':integrationKey()},body:JSON.stringify({capability,instruction,context:{conversation:safeMessages,responseFormat:json?'json':'text',caller:'jakeos'},temperature:Number(temperature)||0.2,mode:'interactive',maxOutputTokens:Math.max(64,Math.min(2048,Number(maxTokens)||1000))}),signal:AbortSignal.timeout(Math.max(5000,Math.min(120000,Number(timeoutMs)||60000)))}).catch(error=>{throw Object.assign(new Error(`Tuku Core AI is unavailable: ${error.message}`),{status:503});});
   const body=await response.json().catch(()=>({}));
   if(!response.ok)throw Object.assign(new Error(String(body?.message||body?.error?.message||body?.error||`Tuku Core AI returned HTTP ${response.status}`)),{status:response.status||502});
   const payload=body?.data&&typeof body.data==='object'?body.data:body;

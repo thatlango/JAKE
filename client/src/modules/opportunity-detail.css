@@ -80,3 +80,18 @@
 @media(pointer:coarse){
   .opp-module :is(.px-btn,.filter-btn,.opp-list-open,.px-icon-button,.opp-proposals button){min-height:3rem!important}
 }
+
+/* Opportunity expiry and data review use the existing TDS surfaces and controls. */
+.opp-quality-overview{display:grid;gap:8px;overflow-wrap:anywhere}
+.opp-quality-overview span,.opp-quality-controls p{font-size:var(--tds-type-body-sm,0.875rem);color:var(--tds-text-secondary,#64748b)}
+.opp-quality-controls{display:flex;flex-wrap:wrap;align-items:end;gap:16px;margin-bottom:16px}
+.opp-quality-controls .px-field{flex:1 1 220px;min-width:0}
+.opp-quality-controls select{width:100%;min-height:44px}
+.opp-quality-controls p{margin:0 0 8px}
+.opp-gap-labels{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;font-size:0.75rem;color:var(--tds-text-secondary,#64748b)}
+.opp-gap-labels span{border:1px solid var(--tds-border,#dce3eb);padding:3px 6px;border-radius:6px;max-width:100%;overflow-wrap:anywhere}
+.opp-review-check{display:flex;align-items:center;gap:12px;min-height:44px;line-height:1.5;cursor:pointer}
+.opp-review-check input{flex:0 0 auto;width:20px;height:20px}
+.opp-expired-notice{border:1px solid var(--tds-border,#dce3eb);border-inline-start:4px solid var(--tds-danger,#b91c1c);padding:16px;border-radius:8px;line-height:1.5;margin-bottom:16px}
+.opp-quality-detail{margin-bottom:16px}
+@media(pointer:coarse){.opp-review-check,.opp-quality-controls select{min-height:48px}}

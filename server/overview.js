@@ -27,7 +27,7 @@ async function commandCenterOverview(){
       GROUP BY p.id ORDER BY overdue_tasks DESC,blocked_tasks DESC,p.priority,p.name LIMIT 100`),
     db.query(`SELECT COUNT(*) FILTER(WHERE stage NOT IN('Won','Lost','Closed'))::int AS active,
       COALESCE(SUM(value_amount) FILTER(WHERE stage NOT IN('Won','Lost','Closed') AND currency='USD'),0)::numeric AS active_value_usd,
-      COUNT(*) FILTER(WHERE stage NOT IN('Won','Lost','Closed') AND deadline IS NOT NULL AND deadline ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' AND deadline::timestamptz BETWEEN NOW() AND NOW()+INTERVAL '14 days')::int AS deadlines_14d
+      COUNT(*) FILTER(WHERE stage NOT IN('Won','Lost','Closed') AND deadline IS NOT NULL AND deadline ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' AND left(deadline,10) BETWEEN to_char(NOW() AT TIME ZONE 'Africa/Kampala','YYYY-MM-DD') AND to_char((NOW() AT TIME ZONE 'Africa/Kampala')+INTERVAL '14 days','YYYY-MM-DD'))::int AS deadlines_14d
       FROM opportunities`),
     db.query(`SELECT COUNT(*) FILTER(WHERE status IN('Sent','Overdue'))::int AS receivables,
       COALESCE(SUM(total) FILTER(WHERE status IN('Sent','Overdue') AND currency='USD'),0)::numeric AS receivables_value,
@@ -36,7 +36,7 @@ async function commandCenterOverview(){
       FROM invoices`),
     db.query(`SELECT COUNT(*) FILTER(WHERE stage NOT IN('Won','Lost','Closed'))::int AS open,
       COUNT(*) FILTER(WHERE stage NOT IN('Won','Lost','Closed') AND (fit_score>=4 OR relevance_score>=75))::int AS high_relevance,
-      COUNT(*) FILTER(WHERE stage NOT IN('Won','Lost','Closed') AND deadline IS NOT NULL AND deadline ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' AND deadline::timestamptz BETWEEN NOW() AND NOW()+INTERVAL '14 days')::int AS deadlines_14d
+      COUNT(*) FILTER(WHERE stage NOT IN('Won','Lost','Closed') AND deadline IS NOT NULL AND deadline ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' AND left(deadline,10) BETWEEN to_char(NOW() AT TIME ZONE 'Africa/Kampala','YYYY-MM-DD') AND to_char((NOW() AT TIME ZONE 'Africa/Kampala')+INTERVAL '14 days','YYYY-MM-DD'))::int AS deadlines_14d
       FROM opportunities`),
     db.query(`SELECT COALESCE(NULLIF(stage,''),'Other') AS key,COUNT(*)::int AS count
       FROM opportunities GROUP BY 1 ORDER BY count DESC`),
