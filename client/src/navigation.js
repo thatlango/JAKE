@@ -112,7 +112,7 @@ export function moduleUrl(module, params={}){
   }
   if(id && module==='work') return `/work/${id}`;
   if(id && module==='projects') return `/projects/${id}`;
-  if(id && module==='opportunities') return `/opportunities/${id}`;
+  if(id && module==='opportunities') return `/opportunities/${id}${params.view?'?view='+encodeURIComponent(params.view):''}`;
   if(id && module==='crm') return `/relationships/${id}`;
   if(id && module==='accounts') return `/accounts/${id}`;
   if(id && module==='calendar') return `/calendar/${id}`;
@@ -122,3 +122,4 @@ export function moduleUrl(module, params={}){
   });
   return `/?${query.toString()}`;
 }
+
