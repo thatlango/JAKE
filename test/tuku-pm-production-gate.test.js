@@ -42,9 +42,10 @@ test('build/fix/ship require release verification, planning and non-Tuku agents 
   assert.equal(requiresProduction({...dispatch,request_text:'Tuku-PM product=bds: fix the inbox'}),true);
   assert.equal(requiresProduction({...dispatch,request_text:'Tuku-PM: audit evidence and ship'}),true);
   assert.equal(requiresProduction({...dispatch,request_text:'Tuku-PM'}),true);
-  assert.equal(requiresProduction({...dispatch,request_text:'Tuku-PM plan product=bds: something'}),false);
-  assert.equal(requiresProduction({...dispatch,request_text:'Tuku-PM discover product=bds: something'}),false);
+  assert.equal(requiresProduction({...dispatch,request_text:'Tuku-PM plan product=bds: something',result_content:'{}'}),false);
+  assert.equal(requiresProduction({...dispatch,request_text:'Tuku-PM discover product=bds: something',result_content:'{}'}),false);
   assert.equal(requiresProduction({...dispatch,request_text:'Tuku-PM plan product=bds',artifact_uri:pr}),true);
+  assert.equal(requiresProduction({...dispatch,request_text:'Tuku-PM plan product=bds',artifact_uri:null}),true,'results naming a code PR require a verified receipt even when the generic artifact URI is absent');
   assert.equal(requiresProduction({...dispatch,request_text:'Tuku-PM plan product=bds',deliverable_type:'implementation'}),true);
   assert.equal(requiresProduction({...dispatch,requested_agent_id:'assurance-reviewer'}),false);
   assert.deepEqual(validateReceipt({...dispatch,requested_agent_id:'assurance-reviewer'},null,'',null,moment),{required:false});

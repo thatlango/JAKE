@@ -15,6 +15,7 @@ import AlertsSettings from './modules/AlertsSettings';
 import CRM from './modules/CRMNext';
 import CashFlow from './modules/CashFlow';
 import Opportunities from './modules/Opportunities';
+import FundingApplications from './modules/FundingApplications';
 import RevenueSprint from './modules/RevenueSprint';
 import VoiceMemo from './modules/VoiceMemo';
 import ExportCentre from './modules/ExportCentre';
@@ -41,24 +42,25 @@ export default function App(){
   const[module,setModule]=useState(initial.module);
   const[estateProduct,setEstateProduct]=useState(initial.estateProduct);
   const[recordId,setRecordId]=useState(initial.recordId||null);
+  const[locationSearch,setLocationSearch]=useState(window.location.search);
   const[profileOpen,setProfileOpen]=useState(false);
   const profileRef=useRef(null);
   useEffect(()=>{let active=true;fetch('/auth/session',{credentials:'same-origin',headers:{Accept:'application/json'}}).then(async r=>({ok:r.ok,data:await r.json().catch(()=>({}))})).then(({ok,data})=>active&&setAuthState({checking:false,authenticated:ok&&data.authenticated===true,user:data.user||null})).catch(()=>active&&setAuthState({checking:false,authenticated:false,user:null}));return()=>{active=false;};},[]);
   const signOut=useCallback(async()=>{try{await fetch('/auth/logout',{method:'POST'});}catch{}window.location.replace('/');},[]);
   useEffect(()=>{if(!profileOpen)return;const close=e=>{if(e.key==='Escape')setProfileOpen(false);if(e.type==='pointerdown'&&!profileRef.current?.contains(e.target))setProfileOpen(false);};document.addEventListener('keydown',close);document.addEventListener('pointerdown',close);return()=>{document.removeEventListener('keydown',close);document.removeEventListener('pointerdown',close);};},[profileOpen]);
   const openAI=useCallback(context=>window.dispatchEvent(new CustomEvent('jake:open',{detail:{prompt:context||''}})),[]);
-  const navigate=useCallback((next,params={})=>{const safe=KNOWN_MODULES.has(next)?next:'dashboard';setModule(safe);setEstateProduct(null);setRecordId(params.id==null?null:String(params.id));setProfileOpen(false);const url=moduleUrl(safe,params);window.history.pushState({},'',url);window.scrollTo({top:0,behavior:'smooth'});},[]);
+  const navigate=useCallback((next,params={})=>{const safe=KNOWN_MODULES.has(next)?next:'dashboard';setModule(safe);setEstateProduct(null);setRecordId(params.id==null?null:String(params.id));setProfileOpen(false);const url=moduleUrl(safe,params);window.history.pushState({},'',url);setLocationSearch(window.location.search);window.scrollTo({top:0,behavior:'smooth'});},[]);
   const navigateEstateProduct=useCallback(code=>{const safe=String(code||'').trim().toLowerCase().replace(/[^a-z0-9_-]/g,'');if(!safe)return;setModule('estate');setEstateProduct(safe);setRecordId(null);window.history.pushState({},'',`/estate/${encodeURIComponent(safe)}`);window.scrollTo({top:0,behavior:'smooth'});},[]);
   const backToEstate=useCallback(()=>{setModule('estate');setEstateProduct(null);setRecordId(null);window.history.pushState({},'','/estate');window.scrollTo({top:0,behavior:'smooth'});},[]);
   const openJake=useCallback(()=>window.dispatchEvent(new CustomEvent('jake:open',{detail:{prompt:''}})),[]);
-  useEffect(()=>{const onPop=()=>{const next=readLocation();setModule(next.module);setEstateProduct(next.estateProduct);setRecordId(next.recordId||null);};window.addEventListener('popstate',onPop);return()=>window.removeEventListener('popstate',onPop);},[]);
+  useEffect(()=>{const onPop=()=>{const next=readLocation();setModule(next.module);setEstateProduct(next.estateProduct);setRecordId(next.recordId||null);setLocationSearch(window.location.search);};window.addEventListener('popstate',onPop);return()=>window.removeEventListener('popstate',onPop);},[]);
   useEffect(()=>{const aliases=new Set(['opportunities','pipeline','radar','proposals','grants']);const key=aliases.has(module)?'opportunities':module;const meta=MODULE_META[key]||MODULE_META.dashboard;document.title=authState.authenticated?`${meta.title} | JakeOS`:'JakeOS';},[module,authState.authenticated]);
   if(!authState.authenticated)return <AuthGate checking={authState.checking}/>;
   const userName=authState.user?.name||authState.user?.display_name||authState.user?.full_name||'Jacob Odur';
   const userEmail=authState.user?.email||'Tuku account';
   const initials=userName.split(/\s+/).map(x=>x[0]).filter(Boolean).slice(0,2).join('').toUpperCase()||'JO';
   const opportunityModules=new Set(['opportunities','pipeline','radar','proposals','grants']);
-  const opportunityView=module==='pipeline'?'pipeline':module==='radar'?'discover':module==='proposals'||module==='grants'?'applications':(new URLSearchParams(window.location.search).get('view')||'overview');
+  const opportunityView=module==='pipeline'?'pipeline':module==='radar'?'discover':module==='proposals'||module==='grants'?'applications':(new URLSearchParams(locationSearch).get('view')||'overview');
   const navActive=opportunityModules.has(module)?'opportunities':module;
   const moduleMeta=MODULE_META[navActive]||MODULE_META[module]||MODULE_META.dashboard;
   return <div className="app-layout" data-product="jakeos">
@@ -75,7 +77,7 @@ export default function App(){
       </div>
     </header>
     <main className="main-content">
-      {module==='dashboard'&&<Dashboard openAI={openAI} navigate={navigate}/>} {module==='agents'&&<Agents openAI={openAI} navigate={navigate}/>} {module==='work'&&<Work openAI={openAI} initialItemId={recordId}/>}  {module==='estate'&&<Estate key={estateProduct||'estate-overview'} productCode={estateProduct} onSelectProduct={navigateEstateProduct} onBack={backToEstate}/>} {module==='estate-control'&&<EstateControl/>} {module==='operations'&&<Operations navigate={navigate}/>} {module==='payments'&&<Payments openAI={openAI}/>}  {module==='accounts'&&<Accounts initialCoreUserId={recordId}/>}  {module==='projects'&&<Projects openAI={openAI} initialProjectId={recordId}/>}  {module==='revenue-sprint'&&<RevenueSprint openAI={openAI} navigate={navigate} initialAccountId={recordId}/>}  {opportunityModules.has(module)&&<Opportunities key={`${opportunityView}-${recordId||'none'}`} openAI={openAI} initialView={opportunityView} initialOpportunityId={recordId}/>}  {module==='calendar'&&<CalendarModule openAI={openAI} initialEventId={recordId}/>}  {module==='crm'&&<CRM openAI={openAI} initialClientId={recordId}/>}  {module==='cashflow'&&<CashFlow openAI={openAI}/>} {module==='integrations'&&<Integrations/>} {module==='personal-finance'&&<PersonalFinance openAI={openAI}/>} {module==='alerts'&&<AlertsSettings/>} {module==='ai-search'&&<AISearch navigate={navigate}/>} {module==='voice-memo'&&<VoiceMemo/>} {module==='export'&&<ExportCentre/>} {module==='platforms'&&<Platforms openAI={openAI}/>} {module==='not-found'&&<NotFound navigate={navigate}/>} 
+      {module==='dashboard'&&<Dashboard openAI={openAI} navigate={navigate}/>} {module==='agents'&&<Agents openAI={openAI} navigate={navigate}/>} {module==='work'&&<Work openAI={openAI} navigate={navigate} initialItemId={recordId}/>}  {module==='estate'&&<Estate key={estateProduct||'estate-overview'} productCode={estateProduct} onSelectProduct={navigateEstateProduct} onBack={backToEstate}/>} {module==='estate-control'&&<EstateControl/>} {module==='operations'&&<Operations navigate={navigate}/>} {module==='payments'&&<Payments openAI={openAI}/>}  {module==='accounts'&&<Accounts initialCoreUserId={recordId}/>}  {module==='projects'&&<Projects openAI={openAI} initialProjectId={recordId}/>}  {module==='revenue-sprint'&&<RevenueSprint openAI={openAI} navigate={navigate} initialAccountId={recordId}/>}  {opportunityModules.has(module)&&<Opportunities navigate={navigate} openAI={openAI} initialView={opportunityView} initialOpportunityId={recordId}/>}  {module==='funding-applications'&&<FundingApplications initialOpportunityId={recordId} navigate={navigate}/>}  {module==='calendar'&&<CalendarModule openAI={openAI} navigate={navigate} initialEventId={recordId}/>}  {module==='crm'&&<CRM openAI={openAI} initialClientId={recordId}/>}  {module==='cashflow'&&<CashFlow openAI={openAI}/>} {module==='integrations'&&<Integrations/>} {module==='personal-finance'&&<PersonalFinance openAI={openAI}/>} {module==='alerts'&&<AlertsSettings/>} {module==='ai-search'&&<AISearch navigate={navigate}/>} {module==='voice-memo'&&<VoiceMemo/>} {module==='export'&&<ExportCentre/>} {module==='platforms'&&<Platforms openAI={openAI}/>} {module==='not-found'&&<NotFound navigate={navigate}/>}
     </main><CommandCenter navigate={navigate} module={navActive}/><InstallPrompt/>
   </div>;
 }

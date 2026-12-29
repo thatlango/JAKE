@@ -13,6 +13,7 @@ const dispatch={
 };
 const ledger=[];
 const updates=[];
+const updateWorkIds=[];
 const db={
   async query(sql,values){return db.perform(sql,values);},
   async withTransaction(fn){return fn({query:(sql,values)=>db.perform(sql,values)});},
@@ -20,7 +21,7 @@ const db={
     ledger.push(String(sql).slice(0,100));
     if(sql.startsWith('SELECT * FROM agent_work_dispatches WHERE work_item_id=')||sql.startsWith('SELECT * FROM agent_work_dispatches WHERE id='))return{rows:[{...dispatch}]};
     if(sql.startsWith('UPDATE agent_work_dispatches')){updates.push('dispatch');return{rows:[{...dispatch,state:'completed'}]};}
-    if(sql.startsWith('UPDATE work_items')){updates.push('work');return{rows:[]};}
+    if(sql.startsWith('UPDATE work_items')){updates.push('work');updateWorkIds.push(values[0]);return{rows:[]};}
     if(sql.startsWith('UPDATE agent_runs')){updates.push('run');return{rows:[]};}
     if(sql.startsWith('SELECT wi.*'))return{rows:[{id:dispatch.work_item_id,status:'done',title:'Test'}]};
     if(sql.startsWith('INSERT INTO agent_events'))return{rows:[{id:'evt_1',run_id:dispatch.run_id,agent_id:'tuku-pm'}]};
@@ -41,6 +42,7 @@ Module._load=function(request,parent,...rest){
     if(request==='express')return{Router:router};
     if(request==='./db')return db;
     if(request==='./ai')return {};
+    if(request==='./founder')return {};
     if(request==='./agent-control')return{broadcastAgentEvent(){}};
   }
   return original.call(this,request,parent,...rest);
@@ -116,4 +118,51 @@ test('valid separately signed receipt permits the existing completion transactio
     if(saved===undefined)delete process.env.TUKU_PM_RELEASE_VERIFICATION_PUBLIC_KEY;
     else process.env.TUKU_PM_RELEASE_VERIFICATION_PUBLIC_KEY=saved;
   }
+});
+
+test('dedicated signed acceptance writes the linked Work ID, not the dispatch ID',async()=>{
+  const prior=process.env.TUKU_PM_RELEASE_VERIFICATION_PUBLIC_KEY;
+  process.env.TUKU_PM_RELEASE_VERIFICATION_PUBLIC_KEY=key;
+  const r=receipt();r.verified_at=new Date(Date.now()-60000).toISOString();r.deployment.deployed_at=new Date(Date.now()-120000).toISOString();
+  const sig=crypto.sign(null,Buffer.from(JSON.stringify(r),'utf8'),TEST_PRIVATE).toString('base64url');
+  try{
+    const before=updateWorkIds.length;
+    const out=await new Promise(resolve=>{
+      const res={statusCode:200,status(code){this.statusCode=code;return this;},json(data){resolve({status:this.statusCode,data});}};
+      void releaseHandler({params:{id:dispatch.id},agentPrincipal:{id:'tuku-pm-release'},body:{production_receipt:r,production_signature:sig}},res);
+    });
+    assert.equal(out.status,200,JSON.stringify(out.data));
+    assert.equal(out.data.work_item_id,dispatch.work_item_id);
+    assert.deepEqual(updateWorkIds.slice(before),[dispatch.work_item_id]);
+  }finally{
+    if(prior===undefined)delete process.env.TUKU_PM_RELEASE_VERIFICATION_PUBLIC_KEY;
+    else process.env.TUKU_PM_RELEASE_VERIFICATION_PUBLIC_KEY=prior;
+  }
+});
+
+test('ordinary agent review can be accepted without production receipt; release-only connector cannot accept document plans',async()=>{
+  const prior={...dispatch};
+  try{
+    dispatch.requested_agent_id='document-knowledge';dispatch.request_text='Write a draft';
+    const out=await call({});assert.equal(out.status,200,JSON.stringify(out.data));
+    dispatch.requested_agent_id='tuku-pm';dispatch.request_text='Tuku-PM plan product=bds';dispatch.deliverable_type='plan';dispatch.result_content='{}';
+    const rejected=await new Promise(resolve=>{
+      const res={statusCode:200,status(code){this.statusCode=code;return this;},json(data){resolve({status:this.statusCode,data});}};
+      void releaseHandler({params:{id:dispatch.id},agentPrincipal:{id:'tuku-pm-release'},body:{}},res);
+    });
+    assert.equal(rejected.status,403,JSON.stringify(rejected.data));
+    const planned=await call({});assert.equal(planned.status,200,JSON.stringify(planned.data));
+  }finally{Object.assign(dispatch,prior);}
+});
+
+test('revision cannot reassign gated engineering work to a non-release agent',async()=>{
+  const prior={...dispatch};const before=updates.length;
+  try{
+    const out=await new Promise(resolve=>{
+      const res={statusCode:200,status(code){this.statusCode=code;return this;},json(data){resolve({status:this.statusCode,data});}};
+      void paths['POST /work/items/:id/agent/revise']({params:{id:dispatch.work_item_id},body:{feedback:'Review again',agent_id:'document-knowledge'}},res);
+    });
+    assert.equal(out.status,409,JSON.stringify(out.data));
+    assert.equal(updates.length,before);
+  }finally{Object.assign(dispatch,prior);}
 });

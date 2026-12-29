@@ -6,6 +6,7 @@ export const NAV_GROUPS = [
   ]},
   { label: 'Market', items: [
     { id: 'opportunities', label: 'Opportunities', icon: 'target' },
+    { id: 'funding-applications', label: 'Funding & Applications', icon: 'document' },
     { id: 'revenue-sprint', label: 'Revenue Mission', icon: 'chart' },
     { id: 'cashflow', label: 'Money', icon: 'money' },
     { id: 'crm', label: 'Relationships', icon: 'users' },
@@ -55,6 +56,7 @@ export const MODULE_META = {
   crm:{title:'Relationships',subtitle:'People, organisations and follow-ups'},
   cashflow:{title:'Money',subtitle:'Cash movement, invoices and financial attention'},
   opportunities:{title:'Opportunities',subtitle:'Qualify demand, pursue, submit and convert'},
+  'funding-applications':{title:'Funding & Applications',subtitle:'Track application evidence, decisions and follow-ups'},
   'revenue-sprint':{title:'Revenue Mission',subtitle:'Plan, targets, pipeline, accounts, actions and cash conversion'},
   estate:{title:'Tuku Estate',subtitle:'Products, usage and commercial signals'},
   'estate-control':{title:'Estate Control',subtitle:'Cross-product controls and estate status'},
@@ -81,6 +83,7 @@ export function readLocation(){
     [/^\/work\/([^/?#]+)$/i, 'work'],
     [/^\/projects\/([^/?#]+)$/i, 'projects'],
     [/^\/opportunities\/([^/?#]+)$/i, 'opportunities'],
+    [/^\/funding-applications\/([^/?#]+)$/i, 'funding-applications'],
     [/^\/relationships\/([^/?#]+)$/i, 'crm'],
     [/^\/accounts\/([^/?#]+)$/i, 'accounts'],
     [/^\/calendar\/([^/?#]+)$/i, 'calendar'],
@@ -112,7 +115,8 @@ export function moduleUrl(module, params={}){
   }
   if(id && module==='work') return `/work/${id}`;
   if(id && module==='projects') return `/projects/${id}`;
-  if(id && module==='opportunities') return `/opportunities/${id}`;
+  if(id && module==='opportunities') return `/opportunities/${id}${params.view?'?view='+encodeURIComponent(params.view):''}`;
+  if(id && module==='funding-applications') return '/funding-applications/'+id;
   if(id && module==='crm') return `/relationships/${id}`;
   if(id && module==='accounts') return `/accounts/${id}`;
   if(id && module==='calendar') return `/calendar/${id}`;

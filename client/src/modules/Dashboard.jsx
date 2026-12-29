@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, EmptyState, Icon, Pill, StateBanner, formatMoney, relativeDate } from '../components/ProductUI';
 import './ExecutiveDashboard.css';
+import {activeOpportunity,dueSoon,deadlineSort} from './opportunity-state.mjs';
 
 const ACTIVE_OPPORTUNITY_STAGES=new Set(['Pursuing','Drafting','Submitted','Decision']);
 const ACTIVE_AGENT_STATES=new Set(['queued','claimed','working','running','waiting','review','blocked','failed']);
@@ -159,12 +160,15 @@ export default function Dashboard({openAI,navigate}){
     else if(failed.length)setError(`Some executive sources could not refresh: ${failed.join(', ')}.`);
     setLoading(false);
   },[]);
-  useEffect(()=>{load();},[load]);
+  useEffect(()=>{load();const refresh=()=>load();window.addEventListener('jake:changed',refresh);return()=>window.removeEventListener('jake:changed',refresh);},[load]);
 
   const overview=data.overview||{};
   const revenue=data.revenue||{};
   const revenueSummary=revenue.summary||{};
   const revenueSprint=revenue.sprint||{};
+  const todayKey=new Intl.DateTimeFormat('sv-SE',{timeZone:'Africa/Kampala'}).format(new Date());
+  const currentSprint=revenueSprint.id&&String(revenueSprint.ends_on||'').slice(0,10)>=todayKey&&String(revenueSprint.starts_on||'').slice(0,10)<=todayKey;
+  const urgent=data.opportunities.filter(o=>activeOpportunity(o)&&dueSoon(o)).sort((a,b)=>deadlineSort(a)-deadlineSort(b)).slice(0,3);
   const revenueCloseNext=revenue.close_next||[];
   const tasks=overview.tasks||{};
   const invoices=overview.invoices||{};
@@ -187,7 +191,7 @@ export default function Dashboard({openAI,navigate}){
   },[openItems,reviews,signals]);
 
   const marketOpportunities=useMemo(()=>data.opportunities
-    .filter(o=>!['Won','Lost','Closed'].includes(o.stage))
+    .filter(o=>activeOpportunity(o))
     .sort((a,b)=>opportunityScore(b)-opportunityScore(a))
     .slice(0,5),[data.opportunities]);
 
@@ -222,7 +226,7 @@ export default function Dashboard({openAI,navigate}){
   const personalDoing=openItems.filter(item=>item.status==='doing'&&!hasActiveAgent(item));
   const personalOverdue=openItems.filter(item=>!hasActiveAgent(item)&&item.due_at&&asDate(item.due_at)<new Date()).length;
   const personalBlocked=openItems.filter(item=>!hasActiveAgent(item)&&(item.blocked||item.status==='waiting')&&!needsDecision(item)).length;
-  const marketMoves=marketWork.length+data.opportunities.filter(o=>ACTIVE_OPPORTUNITY_STAGES.has(o.stage)).length;
+  const marketMoves=marketWork.length+data.opportunities.filter(o=>ACTIVE_OPPORTUNITY_STAGES.has(o.stage)&&activeOpportunity(o)).length;
   const cashToCollect=Number(invoices.receivables_value||0);
   const wipLimit=3,wipOver=Math.max(0,personalDoing.length-wipLimit);
   const finishPressure=personalOverdue+personalBlocked+personalDoing.length;
@@ -257,11 +261,11 @@ export default function Dashboard({openAI,navigate}){
       <div>
         <div className="px-eyebrow">Executive operating system</div>
         <h1>Executive</h1>
-        <p>Know what to do now. Make the decisions only you can make. Move work to market and closure.</p>
+        <p>Review deadlines, choose today’s work and check agent results.</p>
       </div>
       <div className="exec-head-actions">
         <Button variant="secondary" icon="refresh" onClick={load}>Refresh</Button>
-        <Button icon="spark" onClick={challengeQueue}>Challenge my queue</Button>
+        <Button icon="spark" onClick={()=>window.dispatchEvent(new CustomEvent('jake:open',{detail:{prompt:'My priorities'}}))}>Ask Jake</Button>
       </div>
     </header>
 
@@ -269,7 +273,14 @@ export default function Dashboard({openAI,navigate}){
       <span className="is-current">Now</span><Icon name="arrow" size={13}/><span>Decide</span><Icon name="arrow" size={13}/><span>Market</span><Icon name="arrow" size={13}/><span>Finish</span><Icon name="arrow" size={13}/><span>Delegate / review</span><small>Park anything else.</small>
     </section>
 
-    {revenueSprint.id&&<section className="exec-panel exec-panel--market" style={{marginBottom:18}}>
+    {!currentSprint&&<section className="exec-panel" style={{marginBottom:18}}>
+      <div className="exec-panel-head"><div><span className="exec-panel-kicker">12-month revenue goal · USD 100,000</span>
+      <h2>Next deadlines</h2><p>Focus on one delivery and up to three revenue opportunities.</p></div>
+      <button onClick={()=>navigate('revenue-sprint',{view:'plan'})}>Revenue plan</button></div>
+      <div className="exec-list">{urgent.map(item=><OpportunityLine key={item.id} item={item} onOpen={()=>navigate('opportunities',{id:item.id})}/>)}
+      {!loading&&!urgent.length&&<p>No upcoming deadlines in the loaded opportunities.</p>}</div>
+    </section>}
+    {currentSprint&&<section className="exec-panel exec-panel--market" style={{marginBottom:18}}>
       <div className="exec-panel-head">
         <div>
           <span className="exec-panel-kicker">Governing commercial objective</span>
@@ -343,7 +354,7 @@ export default function Dashboard({openAI,navigate}){
             const href=safeActionHref(item.action_url);
             return <div className="exec-line" key={item.id}>
               <div className="exec-line-main"><div className="exec-line-title">{item.title}</div><div className="exec-line-meta"><span>{item.severity}</span><span>{item.decision_source}</span></div>{item.description&&<div className="exec-next">{item.description}</div>}</div>
-              {href?<a className="exec-line-action" href={href}>Review<Icon name="arrow" size={14}/></a>:<button className="exec-line-action" onClick={challengeQueue}>Review<Icon name="arrow" size={14}/></button>}
+              {href?<a className="exec-line-action" href={href}>Review<Icon name="arrow" size={14}/></a>:<button className="exec-line-action" onClick={()=>window.dispatchEvent(new CustomEvent('jake:open',{detail:{prompt:'My priorities'}}))}>Review<Icon name="arrow" size={14}/></button>}
             </div>;
           }):<EmptyState icon="target" title="No executive decisions waiting" body="Execution can continue without your intervention."/>}
         </div>
@@ -382,7 +393,7 @@ export default function Dashboard({openAI,navigate}){
 
       <article className="exec-panel">
         <div className="exec-panel-head">
-          <div><span className="exec-panel-kicker">Leverage</span><h2>Delegated engine</h2><p>Agents execute scoped work. It returns to you only for evidence review, blockers or judgment.</p></div>
+          <div><span className="exec-panel-kicker">Leverage</span><h2>Agent work</h2><p>Review drafts, failed requests and assignments waiting for an executor.</p></div>
           <button onClick={()=>navigate('agents')}>Agents <Icon name="arrow" size={14}/></button>
         </div>
         <div className="exec-list">

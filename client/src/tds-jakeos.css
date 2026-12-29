@@ -730,3 +730,29 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
   --px-content:84rem;
   --px-sidebar:var(--sidebar-w);
 }
+
+
+/* Work and review actions must be reachable above the bottom bar. */
+body:has(.px-drawer) .mobile-nav,body:has(.px-drawer) .px-jake-fab{visibility:hidden!important}
+.px-drawer{z-index:320!important}
+.px-drawer-card{overflow-y:auto!important;overscroll-behavior:contain;padding-bottom:env(safe-area-inset-bottom,0px)}
+.px-drawer-card>.px-stack{flex-shrink:0;min-width:0}
+.px-drawer-card .px-form-actions{flex-wrap:wrap}
+.px-jake-panel .px-jake-message{overflow-wrap:anywhere;white-space:pre-wrap}
+
+/* TDS layout and accessibility standard (quarter-rem scale).
+   Shared shell and page primitives only; domain-specific layouts stay owned by modules. */
+.main-content>.module{padding:1.5rem 2rem 3rem!important}
+.px-page-header,.jd-dashboard-head{gap:1.25rem!important;margin-bottom:1.25rem!important}
+.px-page-header h1,.module-title,.jd-dashboard-head h1{font-size:1.375rem!important;line-height:1.75rem!important;overflow-wrap:anywhere}
+.px-page-header p,.module-sub,.jd-dashboard-head p{margin:.5rem 0 0!important;font-size:.875rem!important;line-height:1.25rem!important}
+.px-panel-head h2,.px-section-title h2,.jd-card-title{font-size:1rem!important;line-height:1.5rem!important}
+.px-panel-head p,.px-section-title p{font-size:.875rem;line-height:1.25rem}
+.px-panel{padding:1rem!important;min-width:0}
+.px-page-actions{gap:.75rem}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,[role=button]:focus-visible{outline-width:3px!important;outline-offset:2px!important}
+@media(max-width:1023px){.main-content>.module{padding:1.5rem 1.5rem 2rem!important}}
+@media(max-width:767px){.main-content>.module{padding:1rem 1rem 2rem!important}}
+@media(pointer:coarse){
+  .px-btn,.px-icon-button,.jd-primary-action,.jd-outline-action{min-height:3rem!important}
+}

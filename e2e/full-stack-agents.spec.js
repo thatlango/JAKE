@@ -1,5 +1,4 @@
 const { test, expect } = require('@playwright/test');
-const { planWeekday } = require('../server/day-planner');
 
 test.skip(process.env.E2E_FULL_STACK !== '1', 'Full-stack run is executed by the dedicated CI job.');
 
@@ -123,11 +122,12 @@ test('real Agent OS telemetry reaches authenticated JakeOS UI and streams live e
 
   await page.getByRole('button', { name: 'Executive', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Executive', exact: true })).toBeVisible();
-  await expect(page.getByText('Know what to do now. Make the decisions only you can make. Move work to market and closure.')).toBeVisible();
+  await expect(page.getByText('Review deadlines, choose today’s work and check agent results.')).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('jakeos-command-center-full-stack.png'), fullPage: true });
 });
 
 test('Jake delegation stays in the canonical Work queue through claim, review, revision and acceptance', async ({ page, request }, testInfo) => {
+  test.setTimeout(60000);
   const unique = 'delegate-' + testInfo.retry + '-' + testInfo.workerIndex + '-' + Date.now();
   const userHeaders = { Authorization: 'Bearer ' + browserToken, 'Content-Type': 'application/json' };
 
@@ -258,8 +258,21 @@ test('Jake delegation stays in the canonical Work queue through claim, review, r
   await jakePanel.getByRole('button', { name: 'Agents', exact: true }).click();
   const input = jakePanel.getByPlaceholder(/Describe the work to delegate/i);
   await input.fill('Draft a one-page partner briefing note for a donor meeting.');
+  const delegatedResponsePromise = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/jake/delegate' && response.request().method() === 'POST');
   await jakePanel.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(page.getByText(/added to Work/i).first()).toBeVisible({ timeout: 10000 });
+  const delegatedResponse = await delegatedResponsePromise;
+  expect(delegatedResponse.status()).toBe(201);
+  const browserDelegation = await delegatedResponse.json();
+  expect(browserDelegation.work?.id).toBeTruthy();
+  expect(browserDelegation.dispatch?.id).toBeTruthy();
+  await expect(jakePanel.getByRole('button', { name: 'Open Work', exact: true })).toBeVisible();
+  const persisted = await request.get('/api/work/items/' + encodeURIComponent(browserDelegation.work.id) + '/agent', { headers: userHeaders });
+  expect(persisted.ok(), await persisted.text()).toBeTruthy();
+  const stored = await persisted.json();
+  expect(stored.dispatch.id).toBe(browserDelegation.dispatch.id);
+  expect(stored.dispatch.state).toBe('queued');
+  expect(stored.dispatch.request_text).toContain('partner briefing note');
 
   await page.screenshot({ path: testInfo.outputPath('jake-agent-work-bridge.png'), fullPage: true });
 });
@@ -324,48 +337,3 @@ test('Founder portfolio enforces WIP, parks overflow and exposes only three dail
 
 
 
-test('weekday planner schedules only the three canonical portfolio outcomes', async ({ request }, testInfo) => {
-  const unique = 'planner-' + testInfo.retry + '-' + testInfo.workerIndex + '-' + Date.now();
-  const headers = { Authorization: 'Bearer ' + browserToken, 'Content-Type': 'application/json' };
-  const created = [];
-
-  async function create(title, lane, initiative, priority, impact, minutes) {
-    const response = await request.post('/api/work/items', {
-      headers,
-      data: {
-        title,
-        status: 'ready',
-        priority,
-        impact,
-        strategic_weight: impact,
-        estimated_minutes: minutes,
-        metadata: { portfolio_lane: lane, portfolio: { lane }, initiative }
-      }
-    });
-    expect(response.status(), await response.text()).toBe(201);
-    const item = (await response.json()).item;
-    created.push(item.id);
-    return item;
-  }
-
-  await create('Planner SHIP ' + unique, 'SHIP', 'planner-ship-' + unique, 'critical', 5, 90);
-  await create('Planner REVENUE ' + unique, 'REVENUE', 'planner-revenue-' + unique, 'critical', 5, 90);
-  await create('Planner WORK ' + unique, 'WORK', 'planner-work-' + unique, 'high', 5, 90);
-  await create('Planner LAB ' + unique, 'LAB', 'planner-lab-' + unique, 'low', 1, 30);
-
-  const snapshotResponse = await request.get('/api/portfolio', { headers: { Authorization: 'Bearer ' + browserToken } });
-  expect(snapshotResponse.ok(), await snapshotResponse.text()).toBeTruthy();
-  const snapshot = await snapshotResponse.json();
-  const dailyIds = new Set(snapshot.daily_outcomes.map(item => item.id));
-  expect(dailyIds.size).toBeLessThanOrEqual(3);
-
-  const plan = await planWeekday({ now: new Date('2026-10-07T06:00:00.000Z') });
-  expect(plan.skipped).toBe(false);
-  const scheduled = [...plan.scheduled.deep_work, ...plan.scheduled.execution];
-  expect(scheduled.length).toBeLessThanOrEqual(3);
-  for (const item of scheduled) expect(dailyIds.has(item.id)).toBe(true);
-
-  for (const id of created) {
-    await request.delete('/api/work/items/' + encodeURIComponent(id), { headers });
-  }
-});

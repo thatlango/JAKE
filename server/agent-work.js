@@ -2,9 +2,10 @@
 const express=require('express');
 const crypto=require('crypto');
 const db=require('./db');
+const founder=require('./founder');
 const localAi=require('./ai');
 const {broadcastAgentEvent}=require('./agent-control');
-const {validateReceipt}=require('./tuku-pm-production-gate');
+const {requiresProduction,validateReceipt}=require('./tuku-pm-production-gate');
 const releaseVerificationKey=()=>{
   const encoded=String(process.env.TUKU_PM_RELEASE_VERIFICATION_PUBLIC_KEY_B64||'');
   if(encoded&&/^[A-Za-z0-9+/=]+$/.test(encoded)&&encoded.length<4096){
@@ -12,6 +13,7 @@ const releaseVerificationKey=()=>{
   }
   return process.env.TUKU_PM_RELEASE_VERIFICATION_PUBLIC_KEY;
 };
+
 
 const agentWorkBrowserRouter=express.Router();
 const agentWorkConnectorRouter=express.Router();
@@ -30,6 +32,9 @@ const now=()=>new Date().toISOString();
 
 function routeAgent(request=''){
   const q=String(request).toLowerCase();
+  if(founder.intent(q))return founder.intent(q)==='bid'?'bid-partnerships':'command-orchestrator';
+  if(/^(?:please\s+)?(?:build|fix|implement|deploy|ship|debug|complete|patch|release)\b.*\b(code|app|feature|sprint|api|bug|mvp|jakeos|tukuiq|ecitaa|lendflow|impactos|tukuops|website|backend|frontend)\b/i.test(q.trim()))return 'tuku-pm';
+  if(/\b(find|scan|search|watch|source)\b.*\b(opportunit(?:y|ies)|tenders?|procurement|grants?|rfps?|jobs?)\b/.test(q))return 'opportunity-watch';
   if(/^\s*\/?tuku-pm\b/.test(q))return'tuku-pm';
   if(/\b(tender|rfp|eoi|bid|proposal|technical proposal|financial proposal)\b/.test(q))return'bid-partnerships';
   if(/\b(find|scan|search|watch|source)\b.*\b(opportunit|tender|procurement|grant)\b/.test(q))return'opportunity-watch';
@@ -93,7 +98,7 @@ async function createDispatchForWork(workId,{requestText,agentId,requestKey=null
   if(existing&&['queued','working','review','blocked','failed'].includes(existing.state))return{dispatch:existing,replayed:true};
   const work=await getWork(workId);
   if(!work)throw Object.assign(new Error('Work item not found'),{status:404});
-  const chosen=AGENTS[agentId]?agentId:routeAgent(requestText||work.description||work.title);
+  const chosen=Object.hasOwn(AGENTS,agentId)?agentId:routeAgent(requestText||work.description||work.title);
   const agent=AGENTS[chosen];
   const request=cleanRequest(requestText||work.description||work.title);
   const type=deliverable||deliverableType(request);
@@ -125,7 +130,7 @@ async function createJakeDelegation({requestId,request,module='dashboard',agentI
     const existing=(await db.query('SELECT * FROM agent_work_dispatches WHERE request_key=$1 LIMIT 1',[requestId])).rows[0];
     if(existing)return{work:await getWork(existing.work_item_id),dispatch:existing,replayed:true};
   }
-  const chosen=AGENTS[agentId]?agentId:routeAgent(req),agent=AGENTS[chosen],workId=makeId('work');
+  const chosen=Object.hasOwn(AGENTS,agentId)?agentId:routeAgent(req),agent=AGENTS[chosen],workId=makeId('work');
   const safePriority=['critical','high','medium','low'].includes(String(priority||'').toLowerCase())?String(priority).toLowerCase():'medium';
   const type=text(deliverable,80)||deliverableType(req);
   return db.withTransaction(async client=>{
@@ -182,6 +187,10 @@ async function submitResult(id,{executorId,status='review',summary='',resultCont
 }
 
 agentWorkBrowserRouter.get('/agents/catalog',(_req,res)=>res.json({agents:Object.entries(AGENTS).map(([id,agent])=>({id,name:agent.name,description:agent.description||'',local:!!agent.local}))}));
+agentWorkBrowserRouter.post('/jake/brief',async(req,res)=>{
+ try{const reply=await founder.report(text(req.body.request,500));res.json({reply});}
+ catch{res.status(503).json({error:'Could not load current JakeOS records. Please retry.'});}
+});
 agentWorkBrowserRouter.post('/jake/delegate',async(req,res)=>{
   try{
     const result=await createJakeDelegation({
@@ -192,7 +201,7 @@ agentWorkBrowserRouter.post('/jake/delegate',async(req,res)=>{
       deliverable:text(req.body.deliverable_type,80)||null,
       priority:text(req.body.priority,40)||'medium'
     });
-    res.status(result.replayed?200:201).json({...result,reply:'Added to Work and assigned to '+result.dispatch.requested_agent_name+'.'});
+    res.status(result.replayed?200:201).json({...result,reply:result.dispatch.local_executable?'Queued in Work for '+result.dispatch.requested_agent_name+'.':'Saved in Work. This request needs an external executor. No action has run.'});
   }catch(error){res.status(error.status||500).json({error:error.message||'Could not delegate work'});}
 });
 agentWorkBrowserRouter.get('/agents/work',async(req,res)=>{
@@ -231,7 +240,8 @@ agentWorkBrowserRouter.post('/work/items/:id/agent/revise',async(req,res)=>{
       feedbackHistory.push({at:now(),feedback});
       const resultHistory=Array.isArray(current.result_history)?current.result_history:[];
       if(current.result_content||current.result_summary)resultHistory.push({at:now(),summary:current.result_summary||'',content:current.result_content||'',artifact_uri:current.artifact_uri||null});
-      const chosen=AGENTS[requestedAgentId]?requestedAgentId:current.requested_agent_id;
+      const chosen=Object.hasOwn(AGENTS,requestedAgentId)?requestedAgentId:current.requested_agent_id;
+      if(requiresProduction(current)&&chosen!=='tuku-pm')throw Object.assign(new Error('Release-gated work must remain with Tuku-PM; use a new task for unrelated work.'),{status:409,code:'PRODUCTION_PROOF_REQUIRED'});
       const chosenAgent=AGENTS[chosen]||{name:current.requested_agent_name,local:current.local_executable};
       const row=(await client.query(`UPDATE agent_work_dispatches SET state='queued',requested_agent_id=$4,requested_agent_name=$5,local_executable=$6,executor_id=NULL,lease_expires_at=NULL,claimed_at=NULL,failure_reason=NULL,feedback_history=$2::jsonb,result_history=$3::jsonb,updated_at=NOW() WHERE id=$1 RETURNING *`,[current.id,JSON.stringify(feedbackHistory),JSON.stringify(resultHistory),chosen,chosenAgent.name,!!chosenAgent.local])).rows[0];
       await client.query(`UPDATE work_items SET status='ready',blocked=FALSE,blocked_reason='',updated_at=NOW(),last_touched_at=NOW(),version=version+1 WHERE id=$1`,[workId]);
@@ -245,12 +255,13 @@ agentWorkBrowserRouter.post('/work/items/:id/agent/revise',async(req,res)=>{
   }catch(error){res.status(error.status||500).json({error:error.message||'Could not request revision'});}
 });
 // Both browser and machine acceptance use the same transaction and signed proof.
-async function acceptAgentDispatch(workId,body,byDispatchId=false){
+async function acceptAgentDispatch(id,body,byDispatchId=false){
   return db.withTransaction(async client=>{
       const selector=byDispatchId?'id':'work_item_id';
-      const current=(await client.query('SELECT * FROM agent_work_dispatches WHERE '+selector+'=$1 FOR UPDATE',[workId])).rows[0];
+      const current=(await client.query('SELECT * FROM agent_work_dispatches WHERE '+selector+'=$1 FOR UPDATE',[id])).rows[0];
       if(!current)return null;
-      if(byDispatchId&&current.requested_agent_id!=='tuku-pm')throw Object.assign(new Error('Only Tuku-PM may use independent release completion'),{status:403});
+      const workId=current.work_item_id;
+      if(byDispatchId&&!requiresProduction(current))throw Object.assign(new Error('Only a Tuku-PM production release may use independent verified acceptance'),{status:403});
       if(current.state!=='review')throw Object.assign(new Error('Only reviewed agent work can be accepted'),{status:409});
       // Reviewer acceptance is NOT proof of production for engineering packets.
       // The signed receipt is issued by a separate release authority and binds
@@ -272,7 +283,7 @@ agentWorkBrowserRouter.post('/work/items/:id/agent/accept',async(req,res)=>{
     const result=await acceptAgentDispatch(workId,req.body,false);
     if(!result)return res.status(404).json({error:'No agent dispatch for this work item'});
     res.json(result);
-  }catch(error){res.status(error.status||500).json({error:error.message||'Could not accept agent result'});}
+  }catch(error){res.status(error.status||500).json({error:error.message||'Could not accept agent result',code:error.code||undefined});}
 });
 
 // Separate release-only connector cannot create work, claim, or publish code.
@@ -284,7 +295,7 @@ agentWorkConnectorRouter.post('/work/:id/accept-verified',async(req,res)=>{
     const result=await acceptAgentDispatch(dispatchId,req.body,true);
     if(!result)return res.status(404).json({error:'Release dispatch not found'});
     res.json({state:'completed',dispatch_id:result.dispatch.id,work_item_id:result.work.id});
-  }catch(error){res.status(error.status||500).json({error:error.message||'Could not accept verified release'});}
+  }catch(error){res.status(error.status||500).json({error:error.message||'Could not accept verified release',code:error.code||undefined});}
 });
 
 
@@ -340,23 +351,43 @@ const AGENT_PROMPTS={
 async function executeLocalDispatch(){
   if(workerBusy)return;workerBusy=true;
   try{
-    const candidate=(await db.query(`SELECT id FROM agent_work_dispatches WHERE state='queued' AND local_executable=TRUE ORDER BY created_at ASC LIMIT 1`)).rows[0];
+    const stale=(await db.query("SELECT id FROM agent_work_dispatches WHERE NOT local_executable AND state='queued' AND updated_at<NOW()-interval '90 seconds' ORDER BY updated_at LIMIT 1")).rows[0];
+    if(stale){
+      try{
+        await db.withTransaction(async client=>{
+          const d=(await client.query("UPDATE agent_work_dispatches SET state='blocked',failure_reason='No external executor picked up this request. No action ran. Review the assignment in Work.',updated_at=NOW() WHERE id=$1 AND state='queued' AND NOT local_executable RETURNING *",[stale.id])).rows[0];
+          if(!d)return;
+          await client.query("UPDATE agent_runs SET status='blocked',blockers_count=1,updated_at=NOW() WHERE id=$1",[d.run_id]);
+          await client.query("UPDATE work_items SET status='waiting',blocked=true,blocked_reason=$2,updated_at=NOW(),version=version+1 WHERE id=$1",[d.work_item_id,d.failure_reason]);
+          await recordWorkEvent(client,d.work_item_id,'agent_blocked',{dispatch_id:d.id});
+          await recordAgentEvent(client,{runId:d.run_id,agentId:d.requested_agent_id,agentName:d.requested_agent_name,eventType:'work_blocked',state:'blocked',summary:d.failure_reason,human:true});
+        });
+      }catch(e){console.error('[AgentWorker] external timeout',e.message);}
+    }
+    const candidate=(await db.query(`SELECT id FROM agent_work_dispatches WHERE local_executable=TRUE AND (state='queued' OR (state='working' AND executor_id='jakeos-local-worker' AND lease_expires_at<NOW())) ORDER BY created_at ASC LIMIT 1`)).rows[0];
     if(!candidate)return;
     let dispatch;
     try{dispatch=await claimDispatch(candidate.id,'jakeos-local-worker',300);}catch{return;}
+    try{
     const work=await getWork(dispatch.work_item_id);
     const feedback=Array.isArray(dispatch.feedback_history)?dispatch.feedback_history:[];
     const prompt=AGENT_PROMPTS[dispatch.requested_agent_id]||AGENT_PROMPTS['command-orchestrator'];
     const context=[
       'WORK TITLE: '+(work?.title||''),
       'WORK REQUEST: '+dispatch.request_text,
-      work?.description?'WORK CONTEXT: '+work.description:'',
+      work?.description&&work.description!==dispatch.request_text?'WORK CONTEXT: '+work.description:'',
       feedback.length?'REVISION FEEDBACK:\n'+feedback.map((x,i)=>(i+1)+'. '+x.feedback).join('\n'):'',
       'DELIVERABLE TYPE: '+dispatch.deliverable_type
     ].filter(Boolean).join('\n\n');
-    try{
-      const result=await localAi.ollamaChat({messages:[{role:'user',content:context}],systemPrompt:prompt,temperature:0.2,maxTokens:1800,timeoutMs:90000});
-      const summary='Draft produced by '+dispatch.requested_agent_name+' and ready for review.';
+    const task=dispatch.request_text;
+    if(/^(?:please\s+)?(?:send|publish|submit|apply|deploy|release|purchase|pay|delete|transfer|post|email|contact|call|schedule|book|cancel)\b/i.test(task.trim())){
+      return await submitResult(dispatch.id,{executorId:'jakeos-local-worker',status:'blocked',summary:'Action not performed.',failureReason:'This agent prepares internal work only. Ask for a draft or a checklist and review before acting.'});
+    }
+    const brief=await founder.report(task);
+    const result=brief&&!feedback.length?{text:brief}:await localAi.ollamaChat({
+      capability:'draft',messages:[{role:'user',content:[context,brief||'',feedback.length?'Previous draft: '+String(dispatch.result_content||'').slice(0,2000):'',await founder.evidence(task)].join('\n')}],
+      systemPrompt:prompt+' Produce only internal text. Never claim to have contacted anyone, looked online, changed software, submitted a form or sent a message. Use only supplied evidence. /no_think',temperature:0.2,maxTokens:420,timeoutMs:119000});
+    const summary=brief&&!feedback.length?'Live JakeOS report ready for review.':'Draft ready for review. No external action taken.';
       await submitResult(dispatch.id,{executorId:'jakeos-local-worker',status:'review',summary,resultContent:result.text,artifactUri:'jakeos://work/'+dispatch.work_item_id+'/deliverable'});
     }catch(error){
       await submitResult(dispatch.id,{executorId:'jakeos-local-worker',status:'failed',summary:'Local agent execution failed.',failureReason:text(error.message,4000)});

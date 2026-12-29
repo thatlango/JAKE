@@ -31,7 +31,12 @@ function requiresProduction(dispatch){
   const remainder=req.slice(prefix[0].length);
   // Even a "plan" request requires production proof if the agent actually
   // delivered a code PR. The source deliverable controls the exit standard.
-  if(/^https:\/\/github\.com\/.+\/pull\/\d+$/.test(String(dispatch.artifact_uri||'')))return true;
+  const prPattern=/^https:\/\/github\.com\/[^/]+\/[^/]+\/pull\/\d+$/;
+  if(prPattern.test(String(dispatch.artifact_uri||'')))return true;
+  try{
+    const result=JSON.parse(dispatch.result_content||'{}');
+    if(prPattern.test(String(result?.draft_pr||'')))return true;
+  }catch{}
   if(/\b(implement|implementation|release|deploy|ship|code)\b/i.test(String(dispatch.deliverable_type||'')))return true;
   // Plans and discoveries without code are document deliverables.
   return !/^(plan|discover)\b/i.test(remainder);
@@ -57,7 +62,7 @@ function validateReceipt(dispatch, receipt, signature, signingKey, at=Date.now()
   }catch{denial('release attestation signature mismatch');}
   if(!authentic)denial('release attestation signature mismatch');
   if(receipt.work_item_id!==dispatch.work_item_id||receipt.dispatch_id!==dispatch.id)denial('receipt bound to another work item');
-  const policy=releasePolicies[receipt.repository];
+  const policy=Object.hasOwn(releasePolicies,receipt.repository)?releasePolicies[receipt.repository]:null;
   if(!policy)denial('repository has no approved release policy');
   const hinted=String(dispatch.request_text||'').match(/\bproduct\s*[:=]\s*([a-zA-Z0-9_-]+)/i);
   if(hinted&&!policy.aliases.includes(hinted[1].toLowerCase()))denial('receipt repository differs from requested product');
