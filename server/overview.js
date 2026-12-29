@@ -1,5 +1,6 @@
 'use strict';
 const db=require('./db');
+const {activeOpportunity,dueSoon}=require('./opportunity-state');
 const {fetchEstateSnapshot,compactEstate}=require('./estate');
 
 function rowsToObject(rows,key='key',value='count'){
@@ -7,7 +8,7 @@ function rowsToObject(rows,key='key',value='count'){
 }
 async function commandCenterOverview(){
   const[
-    taskCounts,workStatusRows,projectRows,pipelineRows,invoiceRows,opportunityRows,opportunityStages,
+    taskCounts,workStatusRows,projectRows,opportunityRecords,invoiceRows,opportunityStages,
     briefRows,signals,financeRows,expenseRows,targetRow,financeTrend,activityRows,estateResult
   ]=await Promise.all([
     db.query(`SELECT COUNT(*) FILTER(WHERE status NOT IN('done','cancelled'))::int AS open,
@@ -25,19 +26,12 @@ async function commandCenterOverview(){
       COUNT(wi.id) FILTER(WHERE wi.status NOT IN('done','cancelled') AND(wi.blocked=TRUE OR wi.status='waiting'))::int AS blocked_tasks
       FROM projects p LEFT JOIN work_items wi ON wi.project_id=p.id
       GROUP BY p.id ORDER BY overdue_tasks DESC,blocked_tasks DESC,p.priority,p.name LIMIT 100`),
-    db.query(`SELECT COUNT(*) FILTER(WHERE stage NOT IN('Won','Lost','Closed'))::int AS active,
-      COALESCE(SUM(value_amount) FILTER(WHERE stage NOT IN('Won','Lost','Closed') AND currency='USD'),0)::numeric AS active_value_usd,
-      COUNT(*) FILTER(WHERE stage NOT IN('Won','Lost','Closed') AND deadline IS NOT NULL AND deadline ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' AND left(deadline,10) BETWEEN to_char(NOW() AT TIME ZONE 'Africa/Kampala','YYYY-MM-DD') AND to_char((NOW() AT TIME ZONE 'Africa/Kampala')+INTERVAL '14 days','YYYY-MM-DD'))::int AS deadlines_14d
-      FROM opportunities`),
+    db.query(`SELECT stage,deadline,submitted_at,decision_at,value_amount,currency,fit_score,relevance_score FROM opportunities`),
     db.query(`SELECT COUNT(*) FILTER(WHERE status IN('Sent','Overdue'))::int AS receivables,
       COALESCE(SUM(total) FILTER(WHERE status IN('Sent','Overdue') AND currency='USD'),0)::numeric AS receivables_value,
       COUNT(*) FILTER(WHERE status IN('Sent','Overdue') AND due_date IS NOT NULL AND due_date<>'' AND due_date::date<CURRENT_DATE)::int AS overdue_count,
       COALESCE(SUM(total) FILTER(WHERE status IN('Sent','Overdue') AND currency='USD' AND due_date IS NOT NULL AND due_date<>'' AND due_date::date<CURRENT_DATE),0)::numeric AS overdue_value
       FROM invoices`),
-    db.query(`SELECT COUNT(*) FILTER(WHERE stage NOT IN('Won','Lost','Closed'))::int AS open,
-      COUNT(*) FILTER(WHERE stage NOT IN('Won','Lost','Closed') AND (fit_score>=4 OR relevance_score>=75))::int AS high_relevance,
-      COUNT(*) FILTER(WHERE stage NOT IN('Won','Lost','Closed') AND deadline IS NOT NULL AND deadline ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}' AND left(deadline,10) BETWEEN to_char(NOW() AT TIME ZONE 'Africa/Kampala','YYYY-MM-DD') AND to_char((NOW() AT TIME ZONE 'Africa/Kampala')+INTERVAL '14 days','YYYY-MM-DD'))::int AS deadlines_14d
-      FROM opportunities`),
     db.query(`SELECT COALESCE(NULLIF(stage,''),'Other') AS key,COUNT(*)::int AS count
       FROM opportunities GROUP BY 1 ORDER BY count DESC`),
     db.query(`SELECT id,brief_date,title,summary,items,watchlist,created_at FROM research_briefs ORDER BY brief_date DESC LIMIT 1`),
@@ -58,6 +52,11 @@ async function commandCenterOverview(){
     fetchEstateSnapshot().catch(error=>({configured:true,available:false,stale:false,snapshot:null,error:error.message,lastSuccessfulAt:null}))
   ]);
 
+  const now=new Date();
+  const active=opportunityRecords.rows.filter(o=>activeOpportunity(o,now));
+  const deadlines=active.filter(o=>dueSoon(o,now)).length;
+  const pipeline={active:active.length,active_value_usd:active.filter(o=>o.currency==='USD').reduce((sum,o)=>sum+Number(o.value_amount||0),0),deadlines_14d:deadlines};
+  const opportunities={open:active.length,high_relevance:active.filter(o=>Number(o.fit_score)>=4||Number(o.relevance_score)>=75).length,deadlines_14d:deadlines};
   const financeByStatus=Object.fromEntries(financeRows.rows.map(row=>[String(row.status||'').toLowerCase(),Number(row.amount||0)]));
   let targets={quarterly:0,annual:0,currency:'USD'};
   try{if(targetRow?.value)targets={...targets,...JSON.parse(targetRow.value)};}catch{}
@@ -68,9 +67,9 @@ async function commandCenterOverview(){
     generated_at:new Date().toISOString(),
     tasks:{...(taskCounts.rows[0]||{}),status_counts:rowsToObject(workStatusRows.rows)},
     projects:projectRows.rows,
-    pipeline:pipelineRows.rows[0]||{},
+    pipeline,
     invoices:invoiceRows.rows[0]||{},
-    opportunities:{...(opportunityRows.rows[0]||{}),stages:rowsToObject(opportunityStages.rows)},
+    opportunities:{...opportunities,stages:rowsToObject(opportunityStages.rows)},
     finance:{
       confirmed_usd:financeByStatus.confirmed||0,
       pending_usd:financeByStatus.pending||0,

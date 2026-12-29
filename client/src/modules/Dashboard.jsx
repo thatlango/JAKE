@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, EmptyState, Icon, Pill, StateBanner, formatMoney, relativeDate } from '../components/ProductUI';
 import './ExecutiveDashboard.css';
+import {activeOpportunity,dueSoon,deadlineSort} from './opportunity-state.mjs';
 
 const ACTIVE_OPPORTUNITY_STAGES=new Set(['Pursuing','Drafting','Submitted','Decision']);
 const ACTIVE_AGENT_STATES=new Set(['queued','claimed','working','running','waiting','review','blocked','failed']);
@@ -167,7 +168,7 @@ export default function Dashboard({openAI,navigate}){
   const revenueSprint=revenue.sprint||{};
   const todayKey=new Intl.DateTimeFormat('sv-SE',{timeZone:'Africa/Kampala'}).format(new Date());
   const currentSprint=revenueSprint.id&&String(revenueSprint.ends_on||'').slice(0,10)>=todayKey&&String(revenueSprint.starts_on||'').slice(0,10)<=todayKey;
-  const urgent=data.opportunities.filter(o=>!['Won','Lost','Closed','Submitted','Decision'].includes(o.stage)&&o.deadline&&o.deadline.slice(0,10)>=todayKey).sort((a,b)=>a.deadline.localeCompare(b.deadline)).slice(0,3);
+  const urgent=data.opportunities.filter(o=>activeOpportunity(o)&&dueSoon(o)).sort((a,b)=>deadlineSort(a)-deadlineSort(b)).slice(0,3);
   const revenueCloseNext=revenue.close_next||[];
   const tasks=overview.tasks||{};
   const invoices=overview.invoices||{};
@@ -190,7 +191,7 @@ export default function Dashboard({openAI,navigate}){
   },[openItems,reviews,signals]);
 
   const marketOpportunities=useMemo(()=>data.opportunities
-    .filter(o=>!['Won','Lost','Closed'].includes(o.stage))
+    .filter(o=>activeOpportunity(o))
     .sort((a,b)=>opportunityScore(b)-opportunityScore(a))
     .slice(0,5),[data.opportunities]);
 
@@ -225,7 +226,7 @@ export default function Dashboard({openAI,navigate}){
   const personalDoing=openItems.filter(item=>item.status==='doing'&&!hasActiveAgent(item));
   const personalOverdue=openItems.filter(item=>!hasActiveAgent(item)&&item.due_at&&asDate(item.due_at)<new Date()).length;
   const personalBlocked=openItems.filter(item=>!hasActiveAgent(item)&&(item.blocked||item.status==='waiting')&&!needsDecision(item)).length;
-  const marketMoves=marketWork.length+data.opportunities.filter(o=>ACTIVE_OPPORTUNITY_STAGES.has(o.stage)).length;
+  const marketMoves=marketWork.length+data.opportunities.filter(o=>ACTIVE_OPPORTUNITY_STAGES.has(o.stage)&&activeOpportunity(o)).length;
   const cashToCollect=Number(invoices.receivables_value||0);
   const wipLimit=3,wipOver=Math.max(0,personalDoing.length-wipLimit);
   const finishPressure=personalOverdue+personalBlocked+personalDoing.length;

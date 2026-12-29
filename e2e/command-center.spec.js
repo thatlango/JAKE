@@ -103,9 +103,10 @@ async function installMocks(page, options = {}) {
   ] });
   await mockJson(page, '**/api/calendar/events*', { events: [] });
   await mockJson(page, '**/api/opportunities*', { summary: { active: 3, due14: 2, submitted: 1, won: 0 }, opportunities: [
-    { id: 'o1', title: 'UNICEF Regional Evidence Compendium', org: 'UNICEF', stage: 'Drafting', fit_score: 4.5, deadline: '2026-09-25T17:00:00Z', next_action: 'Finish technical response', value_amount: 35000, currency: 'USD' },
-    { id: 'o2', title: 'Warehouse management assignment', org: 'DRC', stage: 'Pursuing', fit_score: 4, deadline: '2026-09-28T17:00:00Z', next_action: 'Close eligibility gaps', value_amount: 18000, currency: 'USD' },
-    { id: 'o3', title: 'Long-shot challenge', org: 'Other', stage: 'Watching', fit_score: 1, deadline: null, next_action: '' }
+    { id: 'o1', title: 'UNICEF Regional Evidence Compendium', org: 'UNICEF', stage: 'Drafting', fit_score: 4.5, deadline: new Date(Date.now()+3*86400000).toISOString(), next_action: 'Finish technical response', value_amount: 35000, currency: 'USD' },
+    { id: 'o2', title: 'Warehouse management assignment', org: 'DRC', stage: 'Pursuing', fit_score: 4, deadline: new Date(Date.now()+6*86400000).toISOString(), next_action: 'Close eligibility gaps', value_amount: 18000, currency: 'USD' },
+    { id: 'o3', title: 'Long-shot challenge', org: 'Other', stage: 'Watching', fit_score: 1, deadline: null, next_action: '' },
+    { id: 'o4', title: 'Expired high-value unsubmitted notice', org:'Other',stage:'Drafting',fit_score:5,deadline:'2020-01-01',value_amount:999999,currency:'USD' }
   ], watches: [], proposals: [], sources: [] });
   await mockJson(page, '**/api/accounts*', { totals: { active7d: 126, totalAccounts: 184 } });
 }
@@ -128,13 +129,14 @@ test('Executive home is organized around decisions, market movement and verified
   await expect(page.getByText('Decide now')).toBeVisible();
   await expect(page.getByText('Move to market')).toBeVisible();
   await expect(page.getByText('Finish what is started')).toBeVisible();
-  await expect(page.getByText('Delegated engine')).toBeVisible();
+  await expect(page.getByRole('heading',{name:'Agent work',exact:true})).toBeVisible();
   await expect(page.getByText('Backlog drag')).toBeVisible();
   await expect(page.getByText('Critical exceptions')).toBeVisible();
   await expect(page.getByText('PRUDEV BCP endpoint degraded')).toBeVisible();
   await expect(page.getByText('Review agent evidence pack')).toHaveCount(2);
   await expect(page.getByText('Review agent evidence pack').first()).toBeVisible();
   await expect(page.getByText('UNICEF Regional Evidence Compendium')).toBeVisible();
+  await expect(page.getByText('Expired high-value unsubmitted notice')).toHaveCount(0);
 
   await page.screenshot({ path: testInfo.outputPath('executive-home.png'), fullPage: true });
 });
