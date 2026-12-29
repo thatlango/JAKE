@@ -13,7 +13,7 @@ test('opportunity details are read-only, complete, editable on demand and respon
   };
   let writes=0;
   await page.route('**/auth/session',route=>route.fulfill({json:{authenticated:true,user:{name:'Fixture user'}}}));
-  await page.route('**/api/**',async route=>{
+  await page.route(url=>url.pathname.startsWith('/api/'),async route=>{
     const path=new URL(route.request().url()).pathname;
     if(path==='/api/opportunities')return route.fulfill({json:{opportunities:[record],watches:[],proposals:[],sources:[],summary:{}}});
     if(path==='/api/opportunities/'+record.id&&route.request().method()==='PATCH'){
