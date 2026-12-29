@@ -13,8 +13,9 @@ const EMPTY={title:'',org:'',audience:'Tuku-Tuku',opportunityType:'Consultancy',
 const stageTone=s=>s==='Won'?'success':s==='Lost'||s==='Closed'?'danger':s==='Submitted'||s==='Decision'?'info':s==='Pursuing'||s==='Drafting'?'warning':'neutral';
 const audienceTone=a=>a==='Jacob'?'info':a==='Tuku-Tuku'?'brand':'neutral';
 const fitTone=s=>String(s||'').toLowerCase().includes('strong')?'success':String(s||'').toLowerCase().includes('good')?'brand':String(s||'').toLowerCase().includes('conditional')||String(s||'').toLowerCase().includes('verification')?'warning':String(s||'').toLowerCase().includes('weak')||String(s||'').toLowerCase().includes('not eligible')?'danger':'neutral';
-const dueSoon=o=>o.deadline&&new Date(o.deadline)>=new Date()&&new Date(o.deadline)<=new Date(Date.now()+14*86400000);
-const overdue=o=>o.deadline&&!['Won','Lost','Closed'].includes(o.stage)&&new Date(o.deadline)<new Date();
+const kampalaDate=d=>new Intl.DateTimeFormat('sv-SE',{timeZone:'Africa/Kampala'}).format(d);
+const overdue=o=>!!o.deadline&&!['Won','Lost','Closed'].includes(o.stage)&&(o.deadline.length===10?o.deadline<kampalaDate(new Date()):new Date(o.deadline)<new Date());
+const dueSoon=o=>o.deadline&&!overdue(o)&&o.deadline.slice(0,10)<=kampalaDate(new Date(Date.now()+14*86400000));
 const score=o=>Number(o.fit_score||0)>0?String(o.fit_score)+'/5':Number(o.relevance_score||0)>0?String(o.relevance_score)+'%':'—';
 
 function OpportunityRow({o,onOpen,onPatch,listKey='list'}){
