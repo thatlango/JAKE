@@ -63,6 +63,12 @@ router.get('/watches',async(_,res)=>{
   res.json({watches:rows});
 });
 
+router.get('/:id',async(req,res)=>{
+  const opportunity=await db.get('opportunities',{eq:{id:text(req.params.id,120)}});
+  if(!opportunity)return res.status(404).json({error:'Opportunity not found'});
+  res.json({opportunity});
+});
+
 router.post('/',async(req,res)=>{
   const title=text(req.body.title,500),org=text(req.body.org,500);
   if(!title||!org)return res.status(422).json({error:'Title and organisation are required'});
@@ -197,3 +203,4 @@ router.delete('/:id',async(req,res)=>{
 });
 
 module.exports={opportunitiesWorkspaceRouter:router};
+
