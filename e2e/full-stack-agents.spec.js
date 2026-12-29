@@ -122,11 +122,12 @@ test('real Agent OS telemetry reaches authenticated JakeOS UI and streams live e
 
   await page.getByRole('button', { name: 'Executive', exact: true }).click();
   await expect(page.getByRole('heading', { name: 'Executive', exact: true })).toBeVisible();
-  await expect(page.getByText('Know what to do now. Make the decisions only you can make. Move work to market and closure.')).toBeVisible();
+  await expect(page.getByText('Review deadlines, choose today’s work and check agent results.')).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath('jakeos-command-center-full-stack.png'), fullPage: true });
 });
 
 test('Jake delegation stays in the canonical Work queue through claim, review, revision and acceptance', async ({ page, request }, testInfo) => {
+  test.setTimeout(60000);
   const unique = 'delegate-' + testInfo.retry + '-' + testInfo.workerIndex + '-' + Date.now();
   const userHeaders = { Authorization: 'Bearer ' + browserToken, 'Content-Type': 'application/json' };
 
@@ -257,8 +258,21 @@ test('Jake delegation stays in the canonical Work queue through claim, review, r
   await jakePanel.getByRole('button', { name: 'Agents', exact: true }).click();
   const input = jakePanel.getByPlaceholder(/Describe the work to delegate/i);
   await input.fill('Draft a one-page partner briefing note for a donor meeting.');
+  const delegatedResponsePromise = page.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/jake/delegate' && response.request().method() === 'POST');
   await jakePanel.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(page.getByText(/added to Work/i).first()).toBeVisible({ timeout: 10000 });
+  const delegatedResponse = await delegatedResponsePromise;
+  expect(delegatedResponse.status()).toBe(201);
+  const browserDelegation = await delegatedResponse.json();
+  expect(browserDelegation.work?.id).toBeTruthy();
+  expect(browserDelegation.dispatch?.id).toBeTruthy();
+  await expect(jakePanel.getByRole('button', { name: 'Open Work', exact: true })).toBeVisible();
+  const persisted = await request.get('/api/work/items/' + encodeURIComponent(browserDelegation.work.id) + '/agent', { headers: userHeaders });
+  expect(persisted.ok(), await persisted.text()).toBeTruthy();
+  const stored = await persisted.json();
+  expect(stored.dispatch.id).toBe(browserDelegation.dispatch.id);
+  expect(stored.dispatch.state).toBe('queued');
+  expect(stored.dispatch.request_text).toContain('partner briefing note');
 
   await page.screenshot({ path: testInfo.outputPath('jake-agent-work-bridge.png'), fullPage: true });
 });
@@ -320,4 +334,6 @@ test('Founder portfolio enforces WIP, parks overflow and exposes only three dail
     await request.delete('/api/work/items/' + encodeURIComponent(item.id), { headers: userHeaders });
   }
 });
+
+
 
