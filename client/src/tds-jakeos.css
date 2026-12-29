@@ -732,6 +732,14 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,te
 }
 
 
+/* Work and review actions must be reachable above the bottom bar. */
+body:has(.px-drawer) .mobile-nav,body:has(.px-drawer) .px-jake-fab{visibility:hidden!important}
+.px-drawer{z-index:320!important}
+.px-drawer-card{overflow-y:auto!important;overscroll-behavior:contain;padding-bottom:env(safe-area-inset-bottom,0px)}
+.px-drawer-card>.px-stack{flex-shrink:0;min-width:0}
+.px-drawer-card .px-form-actions{flex-wrap:wrap}
+.px-jake-panel .px-jake-message{overflow-wrap:anywhere;white-space:pre-wrap}
+
 /* TDS layout and accessibility standard (quarter-rem scale).
    Shared shell and page primitives only; domain-specific layouts stay owned by modules. */
 .main-content>.module{padding:1.5rem 2rem 3rem!important}
