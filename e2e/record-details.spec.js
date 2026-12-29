@@ -58,8 +58,8 @@ test('Calendar opens local and Google commitment details, preserving read-only G
   await expect(detail.getByText(/09:00–10:00 EAT/)).toBeVisible();
   await expect(detail.locator('input,textarea')).toHaveCount(0);
   await detail.getByRole('button',{name:'Edit event'}).click();
-  await expect(detail.getByLabel('Title',{exact:true})).toHaveValue(local.title);
-  await expect(detail.getByLabel('Time (EAT)')).toHaveValue('09:00');
+  await expect(detail.getByRole('textbox',{name:'Title',exact:true})).toHaveValue(local.title);
+  await expect(detail.locator('input[type=time]')).toHaveValue('09:00');
   await detail.getByRole('button',{name:'Cancel'}).click();
   await expect(detail.getByRole('heading',{name:local.title})).toBeVisible();
   await page.keyboard.press('Escape');

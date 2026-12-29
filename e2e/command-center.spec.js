@@ -135,7 +135,7 @@ test('Executive home is organized around decisions, market movement and verified
   await expect(page.getByText('PRUDEV BCP endpoint degraded')).toBeVisible();
   await expect(page.getByText('Review agent evidence pack')).toHaveCount(2);
   await expect(page.getByText('Review agent evidence pack').first()).toBeVisible();
-  await expect(page.getByText('UNICEF Regional Evidence Compendium')).toBeVisible();
+  await expect(page.locator('.exec-panel--market').getByText('UNICEF Regional Evidence Compendium',{exact:true})).toBeVisible();
   await expect(page.getByText('Expired high-value unsubmitted notice')).toHaveCount(0);
 
   await page.screenshot({ path: testInfo.outputPath('executive-home.png'), fullPage: true });
